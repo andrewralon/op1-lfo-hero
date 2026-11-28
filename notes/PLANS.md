@@ -267,8 +267,14 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       answer: every parameter read back 0 and validation failed once, then passed twice. Re-run before
       believing an auval failure after a rebuild.
 - [x] 4.4 🤖 Tests for each item above.
-- [ ] 4.5 🙋 Ten-minute check in Logic: save the project, reopen it, automate `slot 1 · depth`,
+- [x] 4.5 🙋 Ten-minute check in Logic: save the project, reopen it, automate `slot 1 · depth`,
       switch the device.
+      2026-11-27: presets ✅, one-shot on note ✅, param names ✅, automation ✅ (track automation menu →
+      "1 op1 lfo hero" → global params + "lfo 1…8" submenus; Logic sorts them alphabetically), save/close/reopen keeps every value ✅, device op1 → tx6 → op1 ✅. Rates read "1" instead of "2" in the
+      test project: it was saved by the first build, where address 104 held the 1-based rate index (7);
+      c4b74eb made it 0-based, so 7 now means index 8 = "1". Not a bug in the current build, but it is
+      exactly what D1 warns about: **never change what a value at a frozen address means after a
+      release** — add a new address, or bump `op1lfohero.version` and migrate in `fullState`'s setter.
 
 ### Phase 5: real UI (🤖 build, 🙋 review)
 
