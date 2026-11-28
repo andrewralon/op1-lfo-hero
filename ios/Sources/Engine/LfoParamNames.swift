@@ -53,23 +53,25 @@ enum LfoFactoryPresets {
     }
     struct Preset {
         let name: String
-        let ratio: Int              // index into LfoClockSettings.ratios
+        /// Index into LfoClockSettings.ratios. Every factory preset follows the project's bars.
+        var ratio: Int = LfoClockSettings.projectIndex
         let slots: [Slot]
     }
 
     static let all: [Preset] = [
-        // The reference screen the plug-in was built against: 130 bpm × 2/3.
-        Preset(name: "screenshot", ratio: 1, slots: [
+        // The three LFOs of the reference screen the plug-in was built against (which ran at
+        // 130 bpm × 2/3; the preset follows the project instead).
+        Preset(name: "screenshot", slots: [
             Slot(param: "par 1", track: 1, rate: 7, center: 85, depth: 15),
             Slot(param: "par 3", track: 1, rate: 7, center: 85, depth: 15, invert: true),
             Slot(param: "par 2", track: 1, rate: 7, center: 35, depth: 20, invert: true),
         ]),
         // Volume on every track, a quarter cycle apart.
-        Preset(name: "tremolo, all tracks", ratio: 3, slots: (1...4).map {
+        Preset(name: "tremolo, all tracks", slots: (1...4).map {
             Slot(param: "volume", track: $0, wave: .sine, rate: 4, center: 75, depth: 20, invert: $0 % 2 == 0)
         }),
         // Master fx 1-4, slow triangles at different rates so they never line up.
-        Preset(name: "master fx drift", ratio: 3, slots: [
+        Preset(name: "master fx drift", slots: [
             Slot(param: "fx 1", track: 0, wave: .triangle, rate: 8, center: 50, depth: 30),
             Slot(param: "fx 2", track: 0, wave: .triangle, rate: 7, center: 50, depth: 25),
             Slot(param: "fx 3", track: 0, wave: .sine, rate: 8, center: 50, depth: 20, invert: true),

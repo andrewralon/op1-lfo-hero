@@ -92,10 +92,13 @@ final class LfoRenderCoreTests: XCTestCase {
         (0..<core.outCount).map { core.out[$0] }
     }
 
-    /// The factory state is the reference screenshot: same bytes as the kernel set up by hand.
-    func testDefaultsAreTheScreenshot() {
+    /// The factory state is the reference screenshot's three LFOs, following the project's bars:
+    /// same bytes as the kernel set up by hand.
+    func testDefaultsAreTheScreenshotFollowingTheProject() {
+        XCTAssertEqual(LfoParamDefaults.value(LfoParamAddress.clockRatio), Float(LfoClockSettings.projectIndex))
         var core = LfoRenderCore()
         var reference = LfoKernel()
+        reference.clock.perBar = true
         let p = DeviceProfile.op1Field
         for (i, (id, c, d, inv)) in [("par 1", 85.0, 15.0, false), ("par 3", 85, 15, true),
                                      ("par 2", 35, 20, true)].enumerated() {
@@ -227,8 +230,10 @@ final class LfoRenderCoreTests: XCTestCase {
         }
         let snap = core.displaySnapshot()
         XCTAssertTrue(snap.running)
-        XCTAssertEqual(snap.lfoBpm, 130 * 2 / 3, accuracy: 1e-9)
-        XCTAssertEqual(snap.lfoBeat, beat * 2 / 3, accuracy: 1e-6)   // end of the last buffer
+        // Following the project, in 4/4: four LFO beats a bar is × 1.
+        XCTAssertEqual(snap.lfoBpm, 130, accuracy: 1e-9)
+        XCTAssertEqual(snap.lfoBeat, beat, accuracy: 1e-6)   // end of the last buffer
+        XCTAssertEqual(snap.meter, "4/4")
         XCTAssertEqual(snap.levels.count, LfoKernel.capacity)
         for i in 0..<3 { XCTAssert((0...1).contains(snap.levels[i]), "slot \(i + 1): \(snap.levels[i])") }
         for i in 3..<LfoKernel.capacity { XCTAssertEqual(snap.levels[i], -1, "slot \(i + 1) is off") }
@@ -236,17 +241,18 @@ final class LfoRenderCoreTests: XCTestCase {
         XCTAssertGreaterThan(snap.levels[0], 0.69)
     }
 
-    /// The ratio menu is a saved index: the first seven never move, "4 per bar" is appended.
+    /// The ratio menu is a saved index: the first seven never move, "follow project" is appended.
     func testRatioMenuIsAppendOnly() {
         XCTAssertEqual(LfoClockSettings.ratios.map(\.label),
-                       ["× 1/2", "× 2/3", "× 3/4", "× 1", "× 4/3", "× 3/2", "× 2", "4 per bar"])
+                       ["× 1/2", "× 2/3", "× 3/4", "× 1", "× 4/3", "× 3/2", "× 2", "follow project"])
+        XCTAssertEqual(LfoClockSettings.ratios[LfoClockSettings.projectIndex].value, 0)
         let frozen: [Double] = [0.5, 2.0 / 3.0, 0.75, 1.0, 4.0 / 3.0, 1.5, 2.0]
         XCTAssertEqual(Array(LfoClockSettings.ratios.prefix(7).map(\.value)), frozen)
     }
 
     func testPerBarFromTheParameterAndTheSnapshotsBars() {
         var core = LfoRenderCore()
-        core.set(LfoParamAddress.clockRatio, 7)    // 4 per bar
+        core.set(LfoParamAddress.clockRatio, 7)    // follow project
         let t = LfoHostTiming(playing: true, beat: 0, tempo: 130, sampleRate: 48_000, frames: 512,
                               beatsPerBar: 3, meterBeat: 0.5, barStart: 0)
         core.render(sampleTime: 0, timing: t, events: nil)
@@ -254,6 +260,8 @@ final class LfoRenderCoreTests: XCTestCase {
         XCTAssertEqual(snap.lfoBpm, 130 * 4 / 3, accuracy: 1e-9)
         XCTAssertEqual(snap.barBeats, 4, accuracy: 1e-12)
         XCTAssertEqual(snap.meterBeat, 2.0 / 3, accuracy: 1e-12)
+        XCTAssertEqual(snap.hostTempo, 130)
+        XCTAssertEqual(snap.meter, "6/8")
 
         core.set(LfoParamAddress.clockMode, 1)     // fixed bpm: no bars to show
         core.render(sampleTime: 512, timing: t, events: nil)
@@ -281,9 +289,14 @@ final class LfoRenderCoreTests: XCTestCase {
         XCTAssertEqual(LfoParamNames.params(device: 0)[Int(LfoParamDefaults.value(LfoParamAddress.slot(0, LfoParamAddress.Slot.param)))], "par 1")
     }
 
-    /// Preset 0 is the factory state, and every preset's parameters exist and can be driven.
+    /// Preset 0 is the factory state, every preset follows the project, and every preset's
+    /// parameters exist and can be driven.
     func testFactoryPresets() {
         let first = LfoFactoryPresets.values(0)
+        for n in LfoFactoryPresets.all.indices {
+            XCTAssertEqual(LfoFactoryPresets.values(n)[LfoParamAddress.clockRatio],
+                           Float(LfoClockSettings.projectIndex), LfoFactoryPresets.all[n].name)
+        }
         for a in 0..<LfoParamAddress.count {
             XCTAssertEqual(first[UInt64(a)], LfoParamDefaults.value(UInt64(a)), "address \(a)")
         }

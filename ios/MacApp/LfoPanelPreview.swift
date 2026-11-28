@@ -73,7 +73,7 @@ struct PanelPreviewView: View {
     }
 }
 
-/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped] [--meter 6/8] [--ratio "4 per bar"]`: render the panel off screen, with the
+/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped] [--meter 6/8] [--ratio "× 2/3"]`: render the panel off screen, with the
 /// engine 5⅓ LFO beats in, write a PNG and quit. For reviewing the layout without a host. The app
 /// is sandboxed, so the PNG usually lands in its container's tmp folder; the path is printed.
 enum PanelSnapshot {

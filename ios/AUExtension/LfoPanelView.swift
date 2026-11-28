@@ -72,6 +72,46 @@ final class LfoPanelModel: ObservableObject {
     func flag(_ address: UInt64) -> Bool { values[Int(address)] >= 0.5 }
 
     var device: Int { min(max(index(LfoParamAddress.device), 0), LfoParamTable.devices.count - 1) }
+
+    /// The default: rates are bars of the host's time signature, no ratio to think about.
+    var followsProject: Bool {
+        !flag(LfoParamAddress.clockMode) && index(LfoParamAddress.clockRatio) == LfoClockSettings.projectIndex
+    }
+
+    /// The lfo clock menu folds the clock-mode and clock-ratio parameters into one choice.
+    static let clockChoices = ["follow project", "host tempo", "fixed bpm"]
+    var clockChoice: Int { flag(LfoParamAddress.clockMode) ? 2 : (followsProject ? 0 : 1) }
+
+    func chooseClock(_ choice: Int) {
+        switch choice {
+        case 0:
+            choose(LfoParamAddress.clockMode, 0)
+            choose(LfoParamAddress.clockRatio, LfoClockSettings.projectIndex)
+        case 1:
+            choose(LfoParamAddress.clockMode, 0)
+            if followsProject { choose(LfoParamAddress.clockRatio, 3) }   // × 1
+        default:
+            choose(LfoParamAddress.clockMode, 1)
+        }
+    }
+
+    /// The rate as the panel shows it: whole bars when following the project ("2 bars", or
+    /// "2bar" in a chip), else the app's label ("2", "f3").
+    func rateLabel(_ rateIndex: Int, wave: LfoWave, short: Bool) -> String {
+        if followsProject, let bars = Self.barsLabel(rateIndex, wave: wave, short: short) { return bars }
+        return rateChipLabel(for: rateIndex)
+    }
+
+    /// Synced rates in bars, with four LFO beats to a bar (what "follow project" does).
+    static func barsLabel(_ rateIndex: Int, wave: LfoWave, short: Bool) -> String? {
+        guard let ticks = RATE_TICKS[rateIndex] else { return nil }
+        let bars = Double(ticks) * wave.cycleMultiplier / Double(PPQN) / 4
+        let unit = short ? "bar" : (bars > 1 ? " bars" : " bar")
+        if bars >= 1 { return "\(Int(bars.rounded()))\(unit)" }
+        let n = Int((1 / bars).rounded())
+        let fraction = [2: "½", 4: "¼", 8: "⅛"][n] ?? "1/\(n)"
+        return fraction + unit
+    }
     var profile: DeviceProfile { LfoParamTable.devices[device] }
 
     func slot(_ s: Int) -> LfoSlotSummary {
@@ -255,17 +295,21 @@ private struct PanelHeader: View {
                 }
             }
             Labeled("lfo clock") {
-                MenuField(options: LfoParamNames.clockModes, selection: model.index(LfoParamAddress.clockMode)) {
-                    model.choose(LfoParamAddress.clockMode, $0)
+                MenuField(options: LfoPanelModel.clockChoices, selection: model.clockChoice) {
+                    model.chooseClock($0)
                 }
             }
-            if model.flag(LfoParamAddress.clockMode) {
-                FixedBpmField(model: model)
-            } else {
-                MenuField(options: LfoClockSettings.ratios.map(\.label),
+            switch model.clockChoice {
+            case 1:
+                // The ratios without "follow project", which is the first choice above.
+                MenuField(options: LfoClockSettings.ratios.prefix(LfoClockSettings.projectIndex).map(\.label),
                           selection: model.index(LfoParamAddress.clockRatio)) {
                     model.choose(LfoParamAddress.clockRatio, $0)
                 }
+            case 2:
+                FixedBpmField(model: model)
+            default:
+                EmptyView()
             }
             Spacer(minLength: m.gap)
             LiveBpm(model: model)
@@ -301,7 +345,16 @@ private struct LiveBpm: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
             let snap = model.source?.snapshot()
-            Text(snap.map { String(format: "%.2f bpm", $0.lfoBpm) } ?? "— bpm")
+            // Following the project: its own tempo and time signature, as Logic shows them.
+            // Otherwise the LFO clock's tempo, which is what the ratio or fixed bpm sets.
+            let text: String = {
+                guard let snap else { return "— bpm" }
+                if model.followsProject {
+                    return snap.hostTempo > 0 ? String(format: "%.2f bpm  %@", snap.hostTempo, snap.meter) : "— bpm"
+                }
+                return String(format: "%.2f bpm", snap.lfoBpm)
+            }()
+            Text(text)
                 .font(.system(size: m.font, design: .monospaced))
                 .foregroundStyle(snap?.running == true ? C.green : C.dim)
                 .fixedSize()
@@ -466,7 +519,8 @@ private struct SlotRow: View {
                 .font(.system(size: m.small, design: .monospaced))
                 .foregroundStyle(C.dim)
             LfoChipText.make(track: s.track, inverted: s.inverted, param: model.paramShort(s), wave: s.wave,
-                             rate: rateChipLabel(for: s.rateIndex), center: s.center, depth: s.depth, loop: s.loop)
+                             rate: model.rateLabel(s.rateIndex, wave: s.wave, short: true),
+                             center: s.center, depth: s.depth, loop: s.loop)
                 .font(.system(size: m.font, design: .monospaced))
                 .foregroundStyle(s.on ? C.white : C.dim)
                 .lineLimit(1)
@@ -535,13 +589,16 @@ private struct SlotEditor: View {
                 GridRow {
                     label("rate")
                     HStack(spacing: m.gap) {
-                        MenuField(options: LfoParamNames.rates, selection: s.rateIndex - 1) {
+                        MenuField(options: (1...25).map { model.rateLabel($0, wave: s.wave, short: false) },
+                                  selection: s.rateIndex - 1) {
                             model.choose(model.slotAddress(F.rate), $0)
                         }
                         // A fixed width, so the mode column does not move as the rate changes.
                         // Polled: the host's bar length can change without any parameter moving.
                         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                            Text(s.rateMeaning(barBeats: model.source?.snapshot().barBeats ?? 0))
+                            // Following the project, a synced rate already reads in bars.
+                            let barsInMenu = model.followsProject && RATE_TICKS[s.rateIndex] != nil
+                            Text(barsInMenu ? "" : s.rateMeaning(barBeats: model.source?.snapshot().barBeats ?? 0))
                                 .font(.system(size: m.small, design: .monospaced))
                                 .foregroundStyle(C.dim)
                                 .lineLimit(1)

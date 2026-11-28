@@ -327,6 +327,13 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       brighter) over whole bars; rate meanings read "2 bars" when they are a whole number of bars;
       the footer shows the meter. Snapshot flags `--meter 6/8 --ratio "4 per bar"`.
       ☐ Confirm in Logic that the footer reads 6/8 and the log's "bar from" values step by 3.
+      Round 4: "4 per bar is not intuitive" — the ratio was a hack. **Following the project is now
+      the default**: the lfo clock menu is one choice, "follow project" (clock ratio index 7, the
+      new parameter default), "host tempo" (then the old ratio menu) or "fixed bpm"; the two
+      parameters underneath are unchanged, so saved projects keep their clock. Following the
+      project, rates read in bars in the menu ("2 bars", "½ bar") and in the rows ("2bar"), and the
+      header shows the project's tempo and time signature ("65.00 bpm 6/8"). All three factory
+      presets follow the project; "screenshot" keeps its three LFOs but no longer runs at × 2/3.
 
 ### Phase 6: native macOS — **promoted to primary (D5), done before phase 3** (🤖)
 
