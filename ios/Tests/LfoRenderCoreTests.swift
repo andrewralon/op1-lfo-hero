@@ -20,12 +20,13 @@ final class LfoParamTableTests: XCTestCase {
                         let center = Double((j * 31 + track * 7 + w) % 100)
                         let depth = Double((j * 17 + w * 3) % 100)
                         let inverted = (j + w) % 2 == 0
+                        let mode = UInt8((j + w) % 3)
                         let made = LfoSlot.make(profile: profile, track: track, paramId: spec.id,
                                                 wave: wave, rateIndex: rate, centerDisplay: center,
-                                                depthDisplay: depth, inverted: inverted)
+                                                depthDisplay: depth, inverted: inverted, mode: mode)
                         let built = table.slot(device: d, track: track, param: j, wave: w, rate: rate,
                                                centerDisplay: center, depthDisplay: depth,
-                                               inverted: inverted, enabled: true)
+                                               inverted: inverted, enabled: true, mode: mode)
                         XCTAssertEqual(built, made, "\(profile.id) \(spec.id) track \(track) \(wave)")
                         compared += 1
                     }
@@ -247,5 +248,28 @@ final class LfoRenderCoreTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// A note-on in the render list starts an on-note one-shot through the core.
+    func testNoteOnTriggersOnNoteSlots() {
+        var core = LfoRenderCore()
+        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.mode), Float(LfoSlot.oneShotOnNote))
+        let beats = 512.0 / 48_000 * 130 / 60
+        for i in 0..<100 {
+            core.render(sampleTime: Int64(i * 512), timing: timing(Double(i) * beats), events: nil)
+            XCTAssertFalse(outs(core).contains { $0.data1 == 46 }, "buffer \(i): silent before the note")
+        }
+        var note = AURenderEvent(MIDI: AUMIDIEvent(next: nil, eventSampleTime: 100 * 512, eventType: .MIDI,
+                                                  reserved: 0, length: 3, cable: 0, data: (0x90, 60, 90)))
+        var cc46 = 0
+        withUnsafePointer(to: &note) {
+            core.render(sampleTime: 100 * 512, timing: timing(100 * beats), events: $0)
+        }
+        cc46 += outs(core).filter { $0.data1 == 46 }.count
+        for i in 101..<200 {
+            core.render(sampleTime: Int64(i * 512), timing: timing(Double(i) * beats), events: nil)
+            cc46 += outs(core).filter { $0.data1 == 46 }.count
+        }
+        XCTAssertGreaterThan(cc46, 10)
     }
 }

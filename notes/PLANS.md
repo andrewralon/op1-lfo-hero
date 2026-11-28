@@ -254,8 +254,11 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       each slot has a param per device (`1 op1 param` @ +2, `1 tx6 param` @ +10, `1 tp7 param` @ +11), each with
       fixed strings. The slot uses the one for `device`. A tree rebuild was rejected: no verified source for how
       Logic handles a changed parameter tree. A slot whose track the device lacks goes dormant.
-- [ ] 4.2 🤖 One-shots: manual trigger and note-on trigger; `keepsFinalValue` (slope/hold) as in
+- [x] 4.2 🤖 One-shots: manual trigger and note-on trigger; `keepsFinalValue` (slope/hold) as in
       the app.
+      ✅ Per-slot `mode` (+8): loop / one-shot on play (each transport start) / one-shot on note (any note-on in
+      the buffer). One cycle from the start of the wave; then rest, or the final value for slope/hold. A
+      retrigger restarts. Unlike the app, a one-shot's phase starts at its trigger, not on the clock grid.
 - [x] 4.3 🤖 State: `fullState` carries a schema version and the random seed; factory presets
       ("screenshot", "slow filter sweep", "tremolo 1-4", …); user presets enabled.
       ✅ Factory presets "screenshot" (= the defaults), "tremolo, all tracks", "master fx drift"; preset order
@@ -263,7 +266,7 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       **Gotcha:** run `auval` straight after a rebuild and the *previous* build's extension process may still
       answer: every parameter read back 0 and validation failed once, then passed twice. Re-run before
       believing an auval failure after a rebuild.
-- [ ] 4.4 🤖 Tests for each item above.
+- [x] 4.4 🤖 Tests for each item above.
 - [ ] 4.5 🙋 Ten-minute check in Logic: save the project, reopen it, automate `slot 1 · depth`,
       switch the device.
 

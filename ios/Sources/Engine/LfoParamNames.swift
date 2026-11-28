@@ -10,6 +10,7 @@ enum LfoParamNames {
     static let clockModes = ["follow host", "fixed bpm"]
     static let whenStopped = ["silent", "free-run"]
     static let onStop = ["hold", "return to rest"]
+    static let modes = ["loop", "one-shot on play", "one-shot on note"]
 
     /// Rate labels as the app shows them on chips: 8…1 for tempo-synced, f1…f17 for free.
     static func rate(_ index: Int) -> String { rateChipLabel(for: index) }

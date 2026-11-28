@@ -187,6 +187,10 @@ enum LfoOutput: Equatable {
 
 /// One LFO, fully resolved. Built off the render thread; the kernel only reads it.
 struct LfoSlot: Equatable {
+    static let loop: UInt8 = 0
+    static let oneShotOnPlay: UInt8 = 1
+    static let oneShotOnNote: UInt8 = 2
+
     var enabled = false
     var wave: LfoWave = .sine
     /// `wave.cycleMultiplier`, resolved off the render thread: `LfoWave` has String raw values, so
@@ -195,6 +199,12 @@ struct LfoSlot: Equatable {
     var isRandom = false
     /// `wave` as the kernel's own copy of the shape, so evaluation never leaves this file.
     var shape: LfoShape = .sine
+    /// `LfoSlot.loop`, `.oneShotOnPlay` or `.oneShotOnNote`.
+    var mode: UInt8 = LfoSlot.loop
+    /// `wave.keepsFinalValue` / `wave.finalValue()`, resolved off the render thread: a one-shot
+    /// slope or hold ends on its final value and stays there; others return to rest.
+    var keepsFinal = false
+    var finalWave: Double = 0
     /// Clock ticks (24 PPQN of the LFO clock) per rate period, for tempo-synced rates.
     var rateTicks = 8 * kPPQN
     /// Seconds per rate period for free rates (f1-f17); nil = tempo-synced.
@@ -213,7 +223,7 @@ struct LfoSlot: Equatable {
     /// tables. Returns a disabled slot when the parameter cannot be driven on that track.
     static func make(profile: DeviceProfile, track: Int, paramId: String, wave: LfoWave,
                      rateIndex: Int, centerDisplay: Double, depthDisplay: Double,
-                     inverted: Bool, enabled: Bool = true) -> LfoSlot {
+                     inverted: Bool, enabled: Bool = true, mode: UInt8 = LfoSlot.loop) -> LfoSlot {
         guard let spec = profile.param(paramId) else { return LfoSlot() }
         var s = LfoSlot()
         s.output = LfoOutput.compile(spec: spec, track: track, profile: profile)
@@ -222,6 +232,9 @@ struct LfoSlot: Equatable {
         s.cycleMultiplier = wave.cycleMultiplier
         s.isRandom = wave == .random
         s.shape = LfoShape(wave)
+        s.mode = mode
+        s.keepsFinal = wave.keepsFinalValue
+        s.finalWave = wave.finalValue()
         s.freePeriod = FREE_RATE_SECONDS[rateIndex]
         s.rateTicks = RATE_TICKS[rateIndex] ?? 4 * PPQN
         s.center = spec.nativeCenter(fromDisplay: centerDisplay)
@@ -314,6 +327,10 @@ struct LfoKernel: ~Copyable {
         var randStep = -1
         var randState: UInt64 = 0
         var randValue = 0.0
+        /// One-shots: running, and the tick / time the run started (`Int.min` = on the next tick).
+        var shotActive = false
+        var shotStartTick = Int.min
+        var shotStartSeconds = 0.0
     }
     private let slots: UnsafeMutablePointer<LfoSlot>
     private let state: UnsafeMutablePointer<SlotState>
@@ -370,6 +387,20 @@ struct LfoKernel: ~Copyable {
         }
     }
 
+    /// Start every one-shot slot of `mode` from the beginning of its wave on the next tick.
+    /// A one-shot already running restarts.
+    mutating func trigger(_ mode: UInt8) {
+        var i = 0
+        while i < Self.capacity {
+            if slots[i].mode == mode {
+                state[i].shotActive = true
+                state[i].shotStartTick = Int.min
+                state[i].lastSent = nil
+            }
+            i += 1
+        }
+    }
+
     // MARK: Tick evaluation — the app's maths
 
     /// Evaluate every enabled slot at LFO-clock tick `tick` and emit what changed.
@@ -385,7 +416,32 @@ struct LfoKernel: ~Copyable {
             let slot = slots[i]
             guard slot.enabled else { continue }
             let phase: Double
-            if let period = slot.freePeriod {
+            if slot.mode != LfoSlot.loop {
+                // A one-shot: silent until triggered, then one cycle from the start of the wave.
+                guard state[i].shotActive else { continue }
+                if state[i].shotStartTick == Int.min {
+                    state[i].shotStartTick = tick
+                    state[i].shotStartSeconds = seconds
+                }
+                let progress: Double
+                if let period = slot.freePeriod {
+                    progress = (seconds - state[i].shotStartSeconds) / (period * slot.cycleMultiplier)
+                } else {
+                    let cycle = max(1, Int(Double(slot.rateTicks) * slot.cycleMultiplier))
+                    progress = Double(tick - state[i].shotStartTick) / Double(cycle)
+                }
+                if progress >= 1 {
+                    // Finished: slope/hold stay on their final value; anything else goes to rest.
+                    state[i].shotActive = false
+                    let end = slot.keepsFinal ? scaled(slot.finalWave, slot) : slot.restValue
+                    if state[i].lastSent != end, let m = slot.output.message(for: end) {
+                        state[i].lastSent = end
+                        sink.emit(m)
+                    }
+                    continue
+                }
+                phase = progress
+            } else if let period = slot.freePeriod {
                 let cycle = period * slot.cycleMultiplier
                 // x - floor(x), not truncatingRemainder: both are exact, but this one never calls
                 // out of the module (`@_noLocks` rejects opaque calls), and it is never negative.
@@ -456,7 +512,7 @@ struct LfoKernel: ~Copyable {
             let jumped = !wasPlaying || abs(t.beat - expectedBeat) > 0.01
             if jumped {
                 resendAll()
-                if !wasPlaying { reseed() }
+                if !wasPlaying { reseed(); trigger(LfoSlot.oneShotOnPlay) }
                 includeStart = true
             }
             wasPlaying = true
@@ -540,7 +596,8 @@ enum LfoParamAddress {
         static let center: UInt64   = 5   // 0-99 display scale
         static let depth: UInt64    = 6   // 0-99 display scale
         static let invert: UInt64   = 7
-        // 8 (mode) and 9 (trigger) are reserved for one-shots.
+        static let mode: UInt64     = 8   // LfoSlot.loop / .oneShotOnPlay / .oneShotOnNote
+        // 9 is reserved.
         static let paramTX6: UInt64 = 10  // index into the TX-6 profile's `params`
         static let paramTP7: UInt64 = 11  // index into the TP-7 profile's `params`
 
@@ -583,6 +640,8 @@ struct LfoParamTable: ~Copyable {
         var shape: LfoShape
         var cycleMultiplier: Double
         var isRandom: Bool
+        var keepsFinal: Bool
+        var finalWave: Double
     }
 
     private let entries: UnsafeMutablePointer<Entry>
@@ -633,7 +692,9 @@ struct LfoParamTable: ~Copyable {
         for (i, w) in LfoWave.allCases.enumerated() {
             (waves + i).initialize(to: WaveInfo(wave: w, shape: LfoShape(w),
                                                 cycleMultiplier: w.cycleMultiplier,
-                                                isRandom: w == .random))
+                                                isRandom: w == .random,
+                                                keepsFinal: w.keepsFinalValue,
+                                                finalWave: w.finalValue()))
         }
     }
 
@@ -658,7 +719,8 @@ struct LfoParamTable: ~Copyable {
     /// disabled slot, as an unknown id does in `make`.
     @_noLocks
     func slot(device: Int, track: Int, param: Int, wave: Int, rate: Int,
-              centerDisplay: Double, depthDisplay: Double, inverted: Bool, enabled: Bool) -> LfoSlot {
+              centerDisplay: Double, depthDisplay: Double, inverted: Bool, enabled: Bool,
+              mode: UInt8 = LfoSlot.loop) -> LfoSlot {
         let d = Self.clampIndex(device, deviceCount - 1)
         guard param >= 0, param < paramCounts[d] else { return LfoSlot() }
         let t = Self.clampIndex(track, Self.maxTrack)
@@ -673,6 +735,9 @@ struct LfoParamTable: ~Copyable {
         s.shape = w.shape
         s.cycleMultiplier = w.cycleMultiplier
         s.isRandom = w.isRandom
+        s.mode = mode > LfoSlot.oneShotOnNote ? LfoSlot.loop : mode
+        s.keepsFinal = w.keepsFinal
+        s.finalWave = w.finalWave
         let free = freePeriods[r]
         s.freePeriod = free.isNaN ? nil : free
         s.rateTicks = rateTicks[r]
@@ -855,6 +920,7 @@ struct LfoRenderCore: ~Copyable {
                          events: UnsafePointer<AURenderEvent>?) {
         outCount = 0
         drainMailbox()
+        var noteOn = false
 
         // Parameter events. Applied at the start of the buffer, not at their sample offset:
         // a parameter here is a setting, not audio, so sub-buffer timing does not matter.
@@ -863,12 +929,18 @@ struct LfoRenderCore: ~Copyable {
             switch ev.pointee.head.eventType {
             case .parameter, .parameterRamp:
                 apply(ev.pointee.parameter.parameterAddress, ev.pointee.parameter.value)
+            case .MIDI:
+                let m = ev.pointee.MIDI
+                if m.length >= 3, m.data.0 & 0xF0 == 0x90, m.data.2 > 0 { noteOn = true }
             default:
                 break
             }
             e = UnsafePointer(ev.pointee.head.next)
         }
         rebuild()
+        // A note anywhere in this buffer starts the on-note one-shots (from the buffer's first
+        // tick: a setting, not audio, so sub-buffer timing does not matter).
+        if noteOn { kernel.trigger(LfoSlot.oneShotOnNote) }
 
         var sink = LfoEventSink(base: kernelEvents, capacity: Self.kernelCapacity)
         kernel.render(timing, into: &sink)
@@ -980,7 +1052,8 @@ struct LfoRenderCore: ~Copyable {
                     centerDisplay: kRound(Double(raw[Int(base + LfoParamAddress.Slot.center)])),
                     depthDisplay: kRound(Double(raw[Int(base + LfoParamAddress.Slot.depth)])),
                     inverted: flag(base + LfoParamAddress.Slot.invert),
-                    enabled: flag(base + LfoParamAddress.Slot.on)))
+                    enabled: flag(base + LfoParamAddress.Slot.on),
+                    mode: UInt8(truncatingIfNeeded: index(base + LfoParamAddress.Slot.mode))))
             }
             i += 1
         }

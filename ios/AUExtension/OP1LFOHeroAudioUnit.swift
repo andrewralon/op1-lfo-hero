@@ -251,6 +251,7 @@ enum LfoParameterTree {
                 number("lfo\(n)Center", "\(n) center", a(F.center), 0, 99, .generic),
                 number("lfo\(n)Depth", "\(n) depth", a(F.depth), 0, 99, .generic),
                 menu("lfo\(n)Invert", "\(n) invert", a(F.invert), ["off", "on"]),
+                menu("lfo\(n)Mode", "\(n) mode", a(F.mode), LfoParamNames.modes),
             ]))
         }
 

@@ -382,3 +382,57 @@ final class LfoKernelRestatementTests: XCTestCase {
         }
     }
 }
+
+// MARK: - One-shots
+
+final class LfoKernelOneShotTests: XCTestCase {
+
+    /// p1 on track 1, rate "5" (1 beat = 24 LFO ticks), 50 ± 40 → rest = centre = uiToMidi(50) = 65.
+    private func oneShotKernel(_ wave: LfoWave = .sine, mode: UInt8) -> LfoKernel {
+        var k = LfoKernel()
+        k.setSlot(0, .make(profile: .op1Field, track: 1, paramId: "par 1", wave: wave, rateIndex: 4,
+                           centerDisplay: 50, depthDisplay: 40, inverted: false, mode: mode))
+        return k
+    }
+
+    func testOnPlayRunsOneCycleThenRests() {
+        var k = oneShotKernel(mode: LfoSlot.oneShotOnPlay)
+        let events = play(&k, seconds: 5)
+        let samplesPerLfoTick = 48_000 * 60 / (130 * 2.0 / 3.0) / 24
+        XCTAssertFalse(events.isEmpty)
+        // Everything happens within the first cycle (24 ticks) plus the tick that ends it.
+        XCTAssertTrue(events.allSatisfy { Double($0.sample) <= 25 * samplesPerLfoTick }, "\(events.map(\.sample))")
+        XCTAssertEqual(events.first?.event.data2, 65)          // starts at the beginning of the wave
+        XCTAssertEqual(events.last?.event.data2, 65)           // and returns to rest
+        XCTAssertGreaterThan(Set(events.map(\.event.data2)).count, 10)
+    }
+
+    func testOnPlayFiresAgainOnTheNextPlay() {
+        var k = oneShotKernel(mode: LfoSlot.oneShotOnPlay)
+        _ = play(&k, seconds: 2)
+        let stop = LfoHostTiming(playing: false, beat: 4, tempo: 130, sampleRate: 48_000, frames: 512)
+        _ = collect { k.render(stop, into: &$0) }
+        XCTAssertFalse(play(&k, seconds: 2).isEmpty)
+    }
+
+    func testOnNoteIsSilentUntilTriggered() {
+        var k = oneShotKernel(mode: LfoSlot.oneShotOnNote)
+        XCTAssertTrue(play(&k, seconds: 2).isEmpty)
+        k.trigger(LfoSlot.oneShotOnNote)
+        XCTAssertFalse(play(&k, seconds: 2, startBeat: 4.333).isEmpty)
+    }
+
+    /// A slope one-shot ends on its top value and stays there, as in the app.
+    func testSlopeEndsOnItsFinalValue() {
+        var k = oneShotKernel(.slope, mode: LfoSlot.oneShotOnPlay)
+        let events = play(&k, seconds: 5)
+        XCTAssertEqual(events.last?.event.data2, 65 + 52 > 127 ? 127 : UInt8(65 + 52))   // centre + uiToMidi(40)
+    }
+
+    func testLoopSlotsIgnoreTriggers() {
+        var a = screenshotKernel(), b = screenshotKernel()
+        b.trigger(LfoSlot.oneShotOnNote)
+        b.trigger(LfoSlot.oneShotOnPlay)
+        XCTAssertEqual(play(&a, seconds: 3).map { bytes($0.event) }, play(&b, seconds: 3).map { bytes($0.event) })
+    }
+}
