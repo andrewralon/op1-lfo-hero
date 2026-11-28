@@ -381,7 +381,7 @@ struct DeviceProfile: Identifiable, Hashable {
 
     /// Clamp an LFO's raw output into the range this parameter can actually take.
     func clamp(_ spec: ParamSpec, track: Int, raw: Double) -> Double {
-        if spec.role == .tempo { return Swift.max(AppState.minBpm, Swift.min(AppState.maxBpm, raw)) }
+        if spec.role == .tempo { return Swift.max(TempoLimits.min, Swift.min(TempoLimits.max, raw)) }
         return Swift.max(0, Swift.min(spec.valueMax, raw.rounded()))
     }
 

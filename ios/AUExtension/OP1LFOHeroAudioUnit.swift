@@ -1,0 +1,256 @@
+import AudioToolbox
+import AVFoundation
+import CoreAudioKit
+
+// The Audio Unit itself: thin glue between the host and `LfoRenderCore` (Sources/Engine/
+// LfoKernel.swift), where all of the logic lives and is unit-tested. Nothing here decides what an
+// LFO does — it reads the host's clock, hands the event list to the core, and sends what comes
+// back.
+
+/// Host blocks, captured in `allocateRenderResources` and read by the render block every buffer.
+final class LfoHostBlocks {
+    var musicalContext: AUHostMusicalContextBlock?
+    var transportState: AUHostTransportStateBlock?
+    var midiOut: AUMIDIOutputEventBlock?
+    var sampleRate: Double = 44_100
+    /// Silence for hosts that pass output buffers with no memory. One region per channel.
+    var silence: UnsafeMutablePointer<Float>?
+    var silenceFrames = 0
+
+    // Diagnostics, written by the render block and read by the plug-in window (racy reads of
+    // plain values; at worst one buffer stale). They answer "is the host calling us, does it
+    // say it is playing, is our midi output connected, did anything go out".
+    var renders = 0
+    var sent = 0
+    var lastBeat = 0.0
+    var lastTempo = 0.0
+    var playing = false
+    var hasTransport = false
+    var hasMusicalContext = false
+    var hasMidiOut = false
+}
+
+public final class OP1LFOHeroAudioUnit: AUAudioUnit {
+    private let core: UnsafeMutablePointer<LfoRenderCore>
+    private let host = LfoHostBlocks()
+    private var busArray: AUAudioUnitBusArray!
+    private var tree: AUParameterTree!
+
+    public override init(componentDescription: AudioComponentDescription,
+                         options: AudioComponentInstantiationOptions = []) throws {
+        core = .allocate(capacity: 1)
+        core.initialize(to: LfoRenderCore())
+        try super.init(componentDescription: componentDescription, options: options)
+        // One silent stereo output: Logic is reported to skip the render block of some MIDI FX
+        // that have no output bus at all (Apple developer forums, thread 697640).
+        let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
+        busArray = AUAudioUnitBusArray(audioUnit: self, busType: .output,
+                                       busses: [try AUAudioUnitBus(format: format)])
+        tree = LfoParameterTree.make(core: core)
+        maximumFramesToRender = 4096
+    }
+
+    deinit {
+        host.silence?.deallocate()
+        core.deinitialize(count: 1)
+        core.deallocate()
+    }
+
+    /// Live diagnostics for the plug-in window.
+    var status: LfoHostBlocks { host }
+
+    public override var outputBusses: AUAudioUnitBusArray { busArray }
+    public override var parameterTree: AUParameterTree? {
+        get { tree }
+        set { }
+    }
+    public override var midiOutputNames: [String] { ["op1 lfo hero"] }
+    public override var supportsUserPresets: Bool { true }
+
+    public override func allocateRenderResources() throws {
+        try super.allocateRenderResources()
+        host.musicalContext = musicalContextBlock
+        host.transportState = transportStateBlock
+        host.midiOut = midiOutputEventBlock
+        host.sampleRate = busArray[0].format.sampleRate
+        host.silence?.deallocate()
+        let frames = Int(maximumFramesToRender)
+        let channels = Int(busArray[0].format.channelCount)
+        host.silence = .allocate(capacity: frames * channels)
+        host.silence!.initialize(repeating: 0, count: frames * channels)
+        host.silenceFrames = frames
+    }
+
+    public override func deallocateRenderResources() {
+        super.deallocateRenderResources()
+        host.musicalContext = nil
+        host.transportState = nil
+        host.midiOut = nil
+    }
+
+    public override var internalRenderBlock: AUInternalRenderBlock {
+        let core = self.core
+        let host = self.host
+        return { _, timestamp, frameCount, _, outputData, eventList, _ in
+            // Silence on the audio output.
+            let abl = UnsafeMutableAudioBufferListPointer(outputData)
+            var b = 0
+            while b < abl.count {
+                let bytes = Int(frameCount) * MemoryLayout<Float>.size
+                if abl[b].mData == nil, let s = host.silence, b * host.silenceFrames + Int(frameCount) <= host.silenceFrames * abl.count {
+                    abl[b].mData = UnsafeMutableRawPointer(s + b * host.silenceFrames)
+                    abl[b].mDataByteSize = UInt32(bytes)
+                }
+                if let d = abl[b].mData { memset(d, 0, Int(abl[b].mDataByteSize)) }
+                b += 1
+            }
+
+            // The host's clock.
+            var timing = LfoHostTiming(playing: false, beat: 0, tempo: 120,
+                                       sampleRate: host.sampleRate, frames: Int(frameCount))
+            if let ctx = host.musicalContext {
+                var tempo = 0.0, beat = 0.0
+                if ctx(&tempo, nil, nil, &beat, nil, nil), tempo > 0 {
+                    timing.tempo = tempo
+                    timing.beat = beat
+                }
+            }
+            var hasTransport = false
+            if let ts = host.transportState {
+                var flags = AUHostTransportStateFlags()
+                if ts(&flags, nil, nil, nil) {
+                    hasTransport = true
+                    timing.playing = flags.contains(.moving)
+                }
+            }
+            core.pointee.hostHasTransport = hasTransport
+            core.pointee.render(sampleTime: Int64(timestamp.pointee.mSampleTime), timing: timing,
+                                events: eventList)
+
+            host.renders &+= 1
+            host.sent &+= core.pointee.outCount
+            host.lastBeat = timing.beat
+            host.lastTempo = timing.tempo
+            host.playing = timing.playing
+            host.hasTransport = hasTransport
+            host.hasMusicalContext = host.musicalContext != nil
+            host.hasMidiOut = host.midiOut != nil
+
+            // Out: passed-through MIDI and the LFOs, already merged in time order.
+            if let send = host.midiOut {
+                var i = 0
+                while i < core.pointee.outCount {
+                    let e = core.pointee.out[i]
+                    var msg = (e.status, e.data1, e.data2)
+                    _ = withUnsafePointer(to: &msg) {
+                        $0.withMemoryRebound(to: UInt8.self, capacity: 3) {
+                            send(AUEventSampleTime(e.sampleTime), 0, Int(e.length), $0)
+                        }
+                    }
+                    i += 1
+                }
+            }
+            return noErr
+        }
+    }
+
+    // MARK: State
+
+    /// The parameters by address, plus a schema version. Addresses are frozen (LfoParamAddress).
+    public override var fullState: [String: Any]? {
+        get {
+            var state = super.fullState ?? [:]
+            var params: [String: NSNumber] = [:]
+            for p in tree.allParameters { params[String(p.address)] = NSNumber(value: p.value) }
+            state["op1lfohero.version"] = 1
+            state["op1lfohero.params"] = params
+            return state
+        }
+        set {
+            super.fullState = newValue
+            guard let params = newValue?["op1lfohero.params"] as? [String: Any] else { return }
+            for (key, value) in params {
+                guard let address = UInt64(key), let p = tree.parameter(withAddress: address),
+                      let n = value as? NSNumber else { continue }
+                p.value = n.floatValue
+            }
+        }
+    }
+}
+
+// MARK: - Parameter tree
+
+/// Identifiers are saved by some hosts alongside addresses: treat both as frozen.
+enum LfoParameterTree {
+    static func make(core: UnsafeMutablePointer<LfoRenderCore>) -> AUParameterTree {
+        let rw: AudioUnitParameterOptions = [.flag_IsReadable, .flag_IsWritable]
+
+        func menu(_ id: String, _ name: String, _ address: UInt64, _ strings: [String]) -> AUParameter {
+            AUParameterTree.createParameter(withIdentifier: id, name: name, address: address, min: 0,
+                                            max: AUValue(strings.count - 1), unit: .indexed, unitName: nil,
+                                            flags: rw, valueStrings: strings, dependentParameters: nil)
+        }
+        /// An indexed parameter whose labels come from the string callback (they depend on state).
+        func dynamicMenu(_ id: String, _ name: String, _ address: UInt64, _ lo: AUValue, _ hi: AUValue) -> AUParameter {
+            AUParameterTree.createParameter(withIdentifier: id, name: name, address: address, min: lo, max: hi,
+                                            unit: .indexed, unitName: nil, flags: rw, valueStrings: nil,
+                                            dependentParameters: nil)
+        }
+        func number(_ id: String, _ name: String, _ address: UInt64, _ lo: AUValue, _ hi: AUValue,
+                    _ unit: AudioUnitParameterUnit) -> AUParameter {
+            AUParameterTree.createParameter(withIdentifier: id, name: name, address: address, min: lo, max: hi,
+                                            unit: unit, unitName: nil, flags: rw, valueStrings: nil,
+                                            dependentParameters: nil)
+        }
+
+        var nodes: [AUParameterNode] = [
+            menu("device", "device", LfoParamAddress.device, LfoParamNames.devices),
+            menu("clockMode", "lfo clock", LfoParamAddress.clockMode, LfoParamNames.clockModes),
+            menu("clockRatio", "clock ratio", LfoParamAddress.clockRatio, LfoClockSettings.ratios.map(\.label)),
+            number("fixedBpm", "fixed bpm", LfoParamAddress.fixedBpm,
+                   AUValue(TempoLimits.min), AUValue(TempoLimits.max), .BPM),
+            menu("whenStopped", "when stopped", LfoParamAddress.whenStopped, LfoParamNames.whenStopped),
+            menu("onStop", "on stop", LfoParamAddress.onStop, LfoParamNames.onStop),
+        ]
+        typealias F = LfoParamAddress.Slot
+        for s in 0..<LfoKernel.capacity {
+            let n = s + 1
+            let a = { LfoParamAddress.slot(s, $0) }
+            nodes.append(AUParameterTree.createGroup(withIdentifier: "lfo\(n)", name: "lfo \(n)", children: [
+                menu("lfo\(n)On", "\(n) on", a(F.on), ["off", "on"]),
+                menu("lfo\(n)Track", "\(n) track", a(F.track), LfoParamNames.tracks),
+                dynamicMenu("lfo\(n)Param", "\(n) param", a(F.param), 0, AUValue(LfoParamTable.maxParams - 1)),
+                menu("lfo\(n)Wave", "\(n) wave", a(F.wave), LfoParamNames.waves),
+                dynamicMenu("lfo\(n)Rate", "\(n) rate", a(F.rate), 1, 25),
+                number("lfo\(n)Center", "\(n) center", a(F.center), 0, 99, .generic),
+                number("lfo\(n)Depth", "\(n) depth", a(F.depth), 0, 99, .generic),
+                menu("lfo\(n)Invert", "\(n) invert", a(F.invert), ["off", "on"]),
+            ]))
+        }
+
+        let tree = AUParameterTree.createTree(withChildren: nodes)
+        // Defaults first, before any observer is attached (the core already holds them).
+        for p in tree.allParameters { p.value = LfoParamDefaults.value(p.address) }
+
+        tree.implementorValueObserver = { p, v in core.pointee.set(p.address, v) }
+        tree.implementorValueProvider = { p in core.pointee.value(p.address) }
+        tree.implementorStringFromValueCallback = { p, valuePtr in
+            let v = valuePtr?.pointee ?? p.value
+            let i = Int(v.rounded())
+            if p.address >= LfoParamAddress.slotBase {
+                switch (p.address - LfoParamAddress.slotBase) % LfoParamAddress.slotStride {
+                case F.param:
+                    let device = Int(core.pointee.value(LfoParamAddress.device).rounded())
+                    return LfoParamNames.param(device: device, index: i)
+                case F.rate:
+                    return LfoParamNames.rate(i)
+                default:
+                    break
+                }
+            }
+            if let strings = p.valueStrings, i >= 0, i < strings.count { return strings[i] }
+            return p.unit == .BPM ? String(format: "%.2f", v) : String(i)
+        }
+        return tree
+    }
+}

@@ -1,0 +1,213 @@
+import XCTest
+import AudioToolbox
+@testable import op1_lfo_hero
+
+// MARK: - Parameter table
+
+/// The render thread rebuilds slots from raw parameter values through `LfoParamTable`. It must
+/// produce exactly the slot `LfoSlot.make` does, or host automation would behave differently
+/// from the same settings made any other way.
+final class LfoParamTableTests: XCTestCase {
+
+    func testTableMatchesMakeForEveryParameterTrackAndWave() {
+        let table = LfoParamTable()
+        var compared = 0
+        for (d, profile) in LfoParamTable.devices.enumerated() {
+            for (j, spec) in profile.params.enumerated() {
+                for track in 0...LfoParamTable.maxTrack {
+                    for (w, wave) in LfoWave.allCases.enumerated() {
+                        let rate = 1 + (j + track + w) % 25
+                        let center = Double((j * 31 + track * 7 + w) % 100)
+                        let depth = Double((j * 17 + w * 3) % 100)
+                        let inverted = (j + w) % 2 == 0
+                        let made = LfoSlot.make(profile: profile, track: track, paramId: spec.id,
+                                                wave: wave, rateIndex: rate, centerDisplay: center,
+                                                depthDisplay: depth, inverted: inverted)
+                        let built = table.slot(device: d, track: track, param: j, wave: w, rate: rate,
+                                               centerDisplay: center, depthDisplay: depth,
+                                               inverted: inverted, enabled: true)
+                        XCTAssertEqual(built, made, "\(profile.id) \(spec.id) track \(track) \(wave)")
+                        compared += 1
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(compared, 1000)
+    }
+
+    /// Where a parameter's default slider position maps to its rest value (pitch bend 49 → 8192).
+    func testDefaultCentreMapsToRestValue() {
+        let table = LfoParamTable()
+        let j = DeviceProfile.op1Field.params.firstIndex { $0.id == "op1.pitchbend" }!
+        let s = table.slot(device: 0, track: 0, param: j, wave: 0, rate: 5, centerDisplay: 49,
+                           depthDisplay: 10, inverted: false, enabled: true)
+        XCTAssertEqual(s.center, 8192)
+    }
+
+    func testOutOfRangeIndicesAreClampedOrDisabled() {
+        let table = LfoParamTable()
+        XCTAssertFalse(table.slot(device: 9, track: 99, param: 9_999, wave: 99, rate: 99,
+                                  centerDisplay: 50, depthDisplay: 50, inverted: false, enabled: true).enabled)
+        XCTAssertNoThrow(table.slot(device: -1, track: -1, param: 0, wave: -1, rate: -1,
+                                    centerDisplay: 0, depthDisplay: 0, inverted: false, enabled: true))
+    }
+
+    func testAddressesNeverOverlap() {
+        var seen = Set<UInt64>()
+        let globals: [UInt64] = [LfoParamAddress.device, LfoParamAddress.clockMode, LfoParamAddress.clockRatio,
+                                 LfoParamAddress.fixedBpm, LfoParamAddress.whenStopped, LfoParamAddress.onStop]
+        for a in globals { XCTAssertTrue(seen.insert(a).inserted) }
+        for s in 0..<LfoKernel.capacity {
+            for f: UInt64 in 0..<LfoParamAddress.slotStride {
+                XCTAssertTrue(seen.insert(LfoParamAddress.slot(s, f)).inserted)
+            }
+        }
+        XCTAssertEqual(seen.max().map { Int($0) + 1 }, LfoParamAddress.count)
+    }
+
+    /// The frozen layout, spelled out. If this fails, saved Logic projects would load wrong.
+    func testAddressLayoutIsFrozen() {
+        XCTAssertEqual(LfoParamAddress.slot(0, LfoParamAddress.Slot.on), 100)
+        XCTAssertEqual(LfoParamAddress.slot(2, LfoParamAddress.Slot.depth), 146)
+        XCTAssertEqual(LfoParamAddress.slot(7, LfoParamAddress.Slot.invert), 247)
+        XCTAssertEqual(LfoParamTable.devices.map(\.id), ["op1", "tx6", "tp7"])
+    }
+}
+
+// MARK: - Render core
+
+final class LfoRenderCoreTests: XCTestCase {
+
+    private func timing(_ beat: Double, playing: Bool = true, frames: Int = 512) -> LfoHostTiming {
+        LfoHostTiming(playing: playing, beat: beat, tempo: 130, sampleRate: 48_000, frames: frames)
+    }
+
+    private func outs(_ core: borrowing LfoRenderCore) -> [LfoOutEvent] {
+        (0..<core.outCount).map { core.out[$0] }
+    }
+
+    /// The factory state is the reference screenshot: same bytes as the kernel set up by hand.
+    func testDefaultsAreTheScreenshot() {
+        var core = LfoRenderCore()
+        var reference = LfoKernel()
+        let p = DeviceProfile.op1Field
+        for (i, (id, c, d, inv)) in [("par 1", 85.0, 15.0, false), ("par 3", 85, 15, true),
+                                     ("par 2", 35, 20, true)].enumerated() {
+            reference.setSlot(i, .make(profile: p, track: 1, paramId: id, wave: .sine, rateIndex: 7,
+                                       centerDisplay: c, depthDisplay: d, inverted: inv))
+        }
+        let beatsPerBuffer = 512.0 / 48_000 * 130 / 60
+        for i in 0..<2_000 {
+            let t = timing(Double(i) * beatsPerBuffer)
+            core.render(sampleTime: Int64(i * 512), timing: t, events: nil)
+            let buf = UnsafeMutablePointer<LfoKernelEvent>.allocate(capacity: 64)
+            defer { buf.deallocate() }
+            var sink = LfoEventSink(base: buf, capacity: 64)
+            reference.render(t, into: &sink)
+            let want = (0..<sink.count).map { LfoOutEvent(sampleTime: Int64(i * 512) + Int64(buf[$0].offset),
+                                                          length: 3, status: buf[$0].status,
+                                                          data1: buf[$0].data1, data2: buf[$0].data2) }
+            XCTAssertEqual(outs(core), want, "buffer \(i)")
+        }
+    }
+
+    /// Host automation arrives as a parameter event inside the render call.
+    func testParameterEventInTheRenderListTakesEffect() {
+        var core = LfoRenderCore()
+        core.render(sampleTime: 0, timing: timing(0), events: nil)
+        XCTAssertEqual(outs(core).first.map { [$0.status, $0.data1, $0.data2] }, [0xB0, 46, 110])
+
+        // Move slot 1's centre from 85 to 20 → CC 46 now centres on uiToMidi(20) = 26.
+        var ev = AURenderEvent(parameter: AUParameterEvent(
+            next: nil, eventSampleTime: 512, eventType: .parameter, reserved: (0, 0, 0),
+            rampDurationSampleFrames: 0,
+            parameterAddress: LfoParamAddress.slot(0, LfoParamAddress.Slot.center), value: 20))
+        let beatsPerBuffer = 512.0 / 48_000 * 130 / 60
+        withUnsafePointer(to: &ev) { core.render(sampleTime: 512, timing: timing(beatsPerBuffer), events: $0) }
+        XCTAssertEqual(core.value(LfoParamAddress.slot(0, LfoParamAddress.Slot.center)), 20)
+
+        // Values go out on LFO ticks, as in the app, so the new centre is heard at the next one:
+        // tick 1 → 26 + 20 × sin(2π/192) = 26.65 → 27.
+        var first: UInt8? = outs(core).first { $0.data1 == 46 }?.data2
+        var i = 2
+        while first == nil && i < 10 {
+            core.render(sampleTime: Int64(i * 512), timing: timing(Double(i) * beatsPerBuffer), events: nil)
+            first = outs(core).first { $0.data1 == 46 }?.data2
+            i += 1
+        }
+        XCTAssertEqual(first, 27)
+    }
+
+    /// The plug-in UI or `setValue` from another thread lands on the next buffer.
+    func testOffThreadSetLandsOnTheNextBuffer() {
+        var core = LfoRenderCore()
+        core.render(sampleTime: 0, timing: timing(0), events: nil)
+        let done = expectation(description: "set")
+        let c = UnsafeMutablePointer<LfoRenderCore>.allocate(capacity: 1)
+        c.initialize(to: core)
+        DispatchQueue.global().async {
+            c.pointee.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.on), 0)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+        c.pointee.render(sampleTime: 512, timing: timing(512.0 / 48_000 * 130 / 60, frames: 48_000), events: nil)
+        let sent = (0..<c.pointee.outCount).map { c.pointee.out[$0] }
+        XCTAssertTrue(sent.allSatisfy { $0.data1 != 46 }, "slot 1 is off; nothing on CC 46")
+        XCTAssertTrue(sent.contains { $0.data1 == 48 })
+        c.deinitialize(count: 1); c.deallocate()
+    }
+
+    /// Notes pass through, merged with the LFO messages in time order.
+    func testMidiPassesThroughInTimeOrder() {
+        var core = LfoRenderCore()
+        var noteOff = AURenderEvent(MIDI: AUMIDIEvent(next: nil, eventSampleTime: 47_000, eventType: .MIDI,
+                                                     reserved: 0, length: 3, cable: 0, data: (0x80, 60, 0)))
+        withUnsafeMutablePointer(to: &noteOff) { off in
+            var noteOn = AURenderEvent(MIDI: AUMIDIEvent(next: off, eventSampleTime: 10, eventType: .MIDI,
+                                                        reserved: 0, length: 3, cable: 0, data: (0x90, 60, 100)))
+            withUnsafePointer(to: &noteOn) { core.render(sampleTime: 0, timing: timing(0, frames: 48_000), events: $0) }
+        }
+        let sent = outs(core)
+        XCTAssertEqual(sent.map(\.sampleTime), sent.map(\.sampleTime).sorted())
+        XCTAssertTrue(sent.contains { $0.status == 0x90 && $0.sampleTime == 10 })
+        XCTAssertTrue(sent.contains { $0.status == 0x80 && $0.sampleTime == 47_000 })
+        XCTAssertGreaterThan(sent.filter { $0.status == 0xB0 }.count, 30)
+    }
+
+    /// Switching device re-targets every slot: TX-6 track 1 is channel 1 too, but its param list
+    /// differs, so the same index names a different parameter.
+    func testDeviceSwitchRetargetsSlots() {
+        var core = LfoRenderCore()
+        core.set(LfoParamAddress.device, 1)   // tx6
+        let tx6 = DeviceProfile.tx6
+        let j = tx6.params.firstIndex { LfoOutput.compile(spec: $0, track: 2, profile: tx6) != .none }!
+        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.param), Float(j))
+        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.track), 2)
+        core.render(sampleTime: 0, timing: timing(0), events: nil)
+        let want = LfoOutput.compile(spec: tx6.params[j], track: 2, profile: tx6)
+        guard case .cc(let status, let number, _) = want else { return XCTFail("not a CC: \(want)") }
+        XCTAssertTrue(outs(core).contains { $0.status == status && $0.data1 == number })
+    }
+
+    /// No transport from the host (or AUM with its clock off): free-run instead of staying silent.
+    func testNoHostTransportFreeRuns() {
+        var core = LfoRenderCore()
+        core.hostHasTransport = false
+        var count = 0
+        for i in 0..<200 {
+            core.render(sampleTime: Int64(i * 512), timing: timing(0, playing: false), events: nil)
+            count += core.outCount
+        }
+        XCTAssertGreaterThan(count, 20)
+    }
+
+    func testStoppedWithTransportIsSilent() {
+        var core = LfoRenderCore()
+        var count = 0
+        for i in 0..<200 {
+            core.render(sampleTime: Int64(i * 512), timing: timing(0, playing: false), events: nil)
+            count += core.outCount
+        }
+        XCTAssertEqual(count, 0)
+    }
+}

@@ -740,17 +740,11 @@ final class AppState: ObservableObject {
     func endScrub()                { clock.endScrub() }
     var hasMomentaryScrub: Bool    { clock.hasMomentaryScrub }
 
-    /// Musical range for any tempo the app will accept or display. 0 is kept as a separate
-    /// sentinel meaning "slaved, no clock data yet", so it is deliberately outside this.
-    static let minBpm = 20.0
+    /// See `TempoLimits` (Models.swift), which the plug-in extension shares.
+    static let minBpm = TempoLimits.min
     /// Where a new LFO's centre slider starts (display units) when the parameter has no neutral point.
     static let defaultLfoCenter = 90.0
-    /// The one tempo ceiling, used everywhere: what the app generates as clock master, the tempo LFO
-    /// range, the typed and scrubbed BPM, a saved tempo, and what it accepts from a device it follows.
-    /// Set to the highest of TE's own limits (OP-1 Field 440, TX-6 400, TP-7 shows 200 but is assumed to
-    /// cope with 400), so no device's real tempo is ever ignored: a TX-6 at 400 over Bluetooth read 300.0
-    /// when a lower ceiling rejected the reading. Becomes a per-device capability if it ever has to.
-    static let maxBpm = 440.0
+    static let maxBpm = TempoLimits.max
 
     /// A tempo measured from a device is accepted if it is musical. It is rejected, not clamped: a
     /// reading outside the range is a transport artefact (the old timestamp bug read 640000).

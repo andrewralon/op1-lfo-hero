@@ -5,6 +5,7 @@ testing records what was *assumed* — not what the code does.
 
 | plan | status |
 |---|---|
+| op1 lfo hero as an Audio Unit (AUv3 MIDI effect) | 🟡 **in progress** — `feature/auv3-plugin`; phase 1 (real-time kernel) ✅ 2026-11-27, phase 2 (headless extension) ✅ except the iPad install; native macOS build ✅ (auval passes); **step 3.2 passed in Logic Pro 13 (2026-11-27)**; next: phase 4 |
 | OP-1 tape level, master EQ, sustain, pitch bend | 🟢 **built** (2026-10-23) — unit-tested, all four measured on an OP-1 from a Mac; not yet driven from the app on the iPad (`HARDWARE_CHECKLIST.md`) |
 | TX-6 FX I / FX II transport buttons | 🟡 **deferred** — not built; open questions below |
 | Volume digits clipped in landscape | ✅ **shipped** |
@@ -16,6 +17,304 @@ For what the code actually does, read these instead:
 2. `RESEARCH.md` — measured hardware behaviour, including corrections to TE's own references
 3. `FIELD_DEVICE_SUPPORT.md` — what is done and what is untested
 4. `../tools/midi/` — the probes that produced the measurements
+
+---
+
+# op1 lfo hero as an Audio Unit (AUv3 MIDI effect)
+
+> 🟡 **In progress — started 2026-11-27** on `feature/auv3-plugin`, in the worktree
+> `~/Repos/op1-lfo-hero-auv3`. That keeps it out of GitHub Desktop's way. Each step is tagged 🤖
+> (Claude does it unattended) or 🙋 (needs your hands, eyes or accounts). Claude does every 🤖
+> step it can reach, and stops only at a 🙋 gate.
+
+## Goal
+
+Run op1 lfo hero's LFOs **inside a DAW** as a plug-in, so the host's transport and tempo drive
+them. The first target is Logic Pro, on the Mac and on the iPad. One AUv3 extension, shipped
+inside the existing App Store app, reaches:
+
+| Host | How | Expected |
+|---|---|---|
+| Logic Pro for iPad | AUv3 in the app | ✅ AUv3 MIDI FX are supported |
+| AUM, Loopy Pro, Cubasis (iPad) | AUv3 in the app | ✅ |
+| Logic Pro / MainStage on an Apple silicon Mac | the iPad app installed on the Mac ("Designed for iPad") | ❓ **unverified**: step 3.2 decides it |
+| Logic Pro on a Mac, if ❓ fails | a native macOS app wrapping the same extension (phase 6) | ✅ more work |
+| GarageBand for iOS | — | ❌ does not host MIDI-processor AUs |
+| Ableton Live | — | ❌ does not host AU MIDI FX; out of scope (a Max for Live device would be separate work) |
+
+**Non-goals for v1:**
+- MIDI clock master/slave and SPP/tape transport. The host owns the clock, and Logic's own MIDI
+  sync settings send clock to the device.
+- Tempo as an LFO target. A plug-in cannot change the host's tempo.
+- `.transport` bindings, such as the TX-6 FX buttons. An LFO that toggles transport on a stranger's
+  device is the destructive kind of wrong.
+- Recording the generated CCs into Logic regions. Logic does not record MIDI FX output; the
+  IAC-bus workaround is documented in step 7.1.
+
+## What already exists (read from the code, 2026-11-27)
+
+- `Models.swift`, `DeviceProfile.swift` and `DeviceProfiles.swift` are Foundation-only and can
+  compile into a second target, apart from **one line**: `DeviceProfile.swift:384` reads
+  `AppState.minBpm/maxBpm`. Step 1.1 moves those two constants into `Models.swift`.
+- `AutomationEngine` **cannot** run on a render thread: it takes `NSLock` around 59 critical
+  sections, keys dictionaries by `UUID`, allocates arrays every tick, and reads `AppState`. It
+  stays as the app's engine. The plug-in gets a new real-time kernel (phase 1) with **parity tests
+  against `AutomationEngine`**, so the two cannot drift.
+- `Controller.send` holds the byte encoding (`.cc` + `ValueEncoding.wireValue`, `.pitchBend`). The
+  kernel precompiles each slot's binding once, off the render thread, into
+  `(status, data1, encoding)`, so the render thread never touches a `DeviceProfile`.
+- `tools/logic/op1-lfo-hero.js` (Logic Scripter) already reproduces the screenshot's three LFOs
+  with song-position-locked phase and a project-tempo ratio. That is the behaviour spec for host
+  sync, and its simulator is a third parity reference.
+- Signing: fastlane `match` (`development`, `appstore`). The extension needs its own App ID and
+  profiles (step 2.6, 🙋).
+- Project: `objectVersion = 77` with classic groups. Targets are added with the `xcodeproj` gem
+  (1.28.1, already in the bundle through fastlane), so no Xcode GUI step is needed.
+- Machine: Apple silicon, macOS 26.6, Xcode 27.2, Logic Pro and GarageBand installed. Physical
+  device: iPad Pro Dawg (USB-C, connects the OP-1 directly).
+
+## Architecture
+
+```
+            host (Logic / AUM)
+   transport + tempo + beat ─┐      ┌─ incoming MIDI (notes) ─┐
+                             ▼      ▼                         │
+ ┌───────────── OP1LFOHeroAU.appex (aumi) ─────────────┐      │
+ │ AUAudioUnit subclass                                │      │
+ │  ├─ AUParameterTree  (fixed addresses, automatable) │      │
+ │  ├─ internalRenderBlock ── LfoKernel (RT-safe) ─────┼──► midiOutputEventBlock
+ │  │     param events → kernel.setParam               │   (generated CCs merged with
+ │  │     musicalContext → beat, tempo                 │    passed-through notes, sorted
+ │  │     transportState → moving / cycling            │    by sample offset)
+ │  └─ fullState / presets                             │
+ │ AUViewController → SwiftUI (Theme, WaveformView…)   │
+ └─────────────────────────────────────────────────────┘
+          shares: Models.swift · DeviceProfile.swift · DeviceProfiles.swift · LfoKernel.swift
+```
+
+### The kernel (`ios/Sources/Engine/LfoKernel.swift`, shared by app, extension and tests)
+
+- A `struct` with **fixed capacity** (8 slots). Each slot is plain data: enabled, wave, rate
+  ticks or free period, native centre and depth, inverted, one-shot, and the precompiled binding
+  `(status, data1, kind: cc/bend/switch(threshold))`. No classes, no `Array` growth, no
+  `Dictionary`, no `String`, no locks.
+- `render(beat:tempo:frames:sampleRate:moving:into:)` writes `(sampleOffset, 3 bytes)` events
+  into a caller-owned fixed buffer (capacity: slots × 4 per buffer; overflow is counted, never
+  allocated).
+- **Phase:** `lfoTick = floor(hostBeat × ratio × 24)`, evaluated on the same 24 PPQN grid as the
+  app, so values match the app tick for tick. Phase 0 is host beat 0 (Logic's bar 1). Free rates
+  (f1–f17) use sample time.
+- **Value:** the exact `scaled()` from `AutomationEngine`: invert, centre + y × depth, round,
+  clamp to `valueMax`. Send only on change, per slot, as the app does.
+- **Random:** xorshift64, as the app does, seeded per slot, so a bounce is repeatable (the app's
+  is seeded from `UInt64.random`; the plug-in seeds from the slot index plus a state-saved seed).
+- **Clock:** `clockMode` is `follow host × ratio` (default 2/3 is the screenshot) or
+  `fixed bpm`. With the transport stopped: `silent` (default, like the Scripter script) or
+  `free-run` from sample time at the host tempo (useful in AUM, whose transport is often off).
+- **Stop:** `hold` or `return to rest` (`restValue` from the profile, else the centre).
+
+### Parameter tree. **Addresses are a persistence contract: never renumber.**
+
+| Address | Parameter | Values |
+|---|---|---|
+| 0 | device | op1 / tx6 / tp7 |
+| 1 | clock mode | follow host / fixed bpm |
+| 2 | clock ratio | 1/2 · 2/3 · 3/4 · 1 · 4/3 · 3/2 · 2 |
+| 3 | fixed bpm | 40–300 (the app's min/max) |
+| 4 | when stopped | silent / free-run |
+| 5 | on stop | hold / return to rest |
+| 100 + 20·s + 0 | slot s · on | off / on |
+| … + 1 | track | m, 1…6 (clamped to the device's track count) |
+| … + 2 | param | index into the **device's** LFO-capable params; names come from `valueStrings` callbacks that read the current device, so the strings follow a device switch |
+| … + 3 | wave | the app's `LfoWave` order |
+| … + 4 | rate | app rate index 1–25 (8…1 synced, f1–f17 free) |
+| … + 5 / 6 | center / depth | 0–99 display scale (converted with the profile's `nativeCenter`/`nativeDepth`) |
+| … + 7 | invert | off / on |
+| … + 8 | mode | loop / one-shot (one-shot fires on the trigger, below) |
+| … + 9 | trigger | manual (a parameter edge) / note-on |
+
+Default state = the screenshot: slots 1–3 = `1·p1·sin·2·85±15`, `1↑↓·p3·sin·2·85±15`,
+`1↑↓·p2·sin·2·35±20`, ratio 2/3.
+
+## Decisions. Claude proceeds on the defaults; change any of them when you see this
+
+| # | Decision | Default | Why it matters |
+|---|---|---|---|
+| D1 | AU manufacturer and subtype codes | manufacturer `Arln`, subtype `olfh`, name `andrew ralon: op1 lfo hero` | **Frozen at the first public release.** Changing them later orphans every saved Logic project. All-lowercase manufacturer codes are reserved by Apple. |
+| D2 | Slot count | 8 | Fixed, because hosts cache the tree. 8 × 10 parameters is fine for Logic's automation menus. |
+| D3 | Kernel language | Swift with strict no-allocation rules, enforced by a test (step 1.5) | Keeps one copy of the maths in Swift. The fallback is C++ (Apple's template style) if step 1.5 cannot be made to pass. |
+| D4 | Plug-in UI | A purpose-built slot panel that reuses `Theme`, `WaveformView` and the chip view, not the full `LFOPanelView` | The app's compose-then-start chip flow does not fit fixed, automatable slots, and refactoring a 1218-line view away from `AppState` is the biggest risk to the app. |
+| D5 | Mac route | ~~Designed for iPad first~~ → **native macOS is the primary deliverable** (decided 2026-11-27: "do it for macos"); the iOS AUv3 stays as the iPad bonus | Works on Intel Macs, independent of Logic's iOS-plug-in support, no iPad app on the Mac, distributable outside the iOS App Store. Same component codes on both, so Logic for iPad projects open on the Mac. Turn off "available on Mac" for the iOS app (7.3) so a Mac never has two copies. |
+| D6 | Price | Free, inside the existing app | Changes the App Store setup if it is an in-app purchase. |
+
+## Steps
+
+Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and walks you through it.
+
+### Phase 1: real-time kernel (🤖, no hardware)
+
+- [x] 1.1 🤖 Move `minBpm/maxBpm` from `AppState` into `Models.swift` (`TempoLimits`), keeping
+      `AppState.minBpm` as an alias so nothing else changes. *Done when:* the unit tests pass
+      unchanged.
+- [x] 1.2 🤖 `LfoKernel.swift`: slots, precompiled bindings, the wave/scale maths, render into a
+      fixed buffer, the clock modes, stop behaviour. App target membership only at first.
+- [x] 1.3 🤖 `LfoKernelParityTests`: for every wave × a spread of rates × invert × centre/depth
+      × OP-1/TX-6/TP-7 × pitch bend, drive `AutomationEngine.onTick` and the kernel over the same
+      tick sequence and assert **identical wire bytes** in the same order. Random is checked for
+      its step structure, since the seeds differ by design.
+- [x] 1.4 🤖 `LfoKernelHostSyncTests`: 130 BPM, ratio 2/3, buffers of 64/512/1024 frames at 44.1
+      and 48 kHz → the screenshot slots produce the same values at the same beats as the Scripter
+      simulator; one cycle = 12 host beats; a loop jump re-anchors; a stop then a start resends.
+- [x] 1.6 🤖 Port the Scripter script's simulator into `tools/logic/selftest.js`, the third
+      reference. `node tools/logic/selftest.js`.
+- [x] 1.5 🤖 Real-time safety, **enforced at compile time** instead: `render` and `evaluate` are
+      `@_noLocks`, so the compiler rejects any lock, allocation, reference-count operation or
+      opaque call on the render path, in Debug and Release. What it took (2026-11-27):
+      - The runtime malloc counter that was planned (`malloc_logger`) was tried first and dropped.
+        On the iOS 26 allocator it gave 0 allocations in one test process and 106,200 in another,
+        and could abort the host with "pointer being freed was not allocated".
+      - The kernel is a `~Copyable` struct with raw-pointer storage, not arrays: reading an `Array`
+        retains its buffer.
+      - Every loop on the render path is a `while`: in Debug, `for i in 0..<n` heap-allocates on
+        every iteration (measured: 1 per step).
+      - The render path is self-contained in `LfoKernel.swift`. Debug compiles file by file, so
+        a body in another file (`LfoWave.value`, `PPQN`, `ValueEncoding.wireValue`) is opaque to
+        the check. The restated copies (`LfoShape`, `kPPQN`, the encoding switch) are pinned by
+        `LfoKernelRestatementTests` (bit-identical shapes over 10,000 phases) and by the parity tests.
+      - Rounding uses exact integer-conversion helpers: `rounded(_:)` touches
+        `FloatingPointRoundingRule` metadata.
+      - The only escape hatch is `_unsafePerformance`, around three libm calls (`log1p`, `log`,
+        `pow`). `sin` is a builtin and needs none.
+      - **D3 is settled: Swift.** No C++ needed.
+
+      Also found: releasing an `AutomationEngine`/`Controller` as a test-method local crashes the
+      Swift runtime in `swift_task_deinitOnExecutor` (main-actor default isolation); the parity
+      tests keep them alive, as `LfoRestartOnPlayTests` already did.
+
+*Phase 1 gate (🤖):* all unit tests green, including the existing golden byte tables.
+✅ **Passed 2026-11-27:** 339 tests, twice in a row; the selftest passes; Debug and Release both build with the check on.
+
+### Phase 2: headless extension (🤖, then one 🙋)
+
+- [x] 2.1 🤖 Add target `OP1LFOHeroAU` (app extension, embedded in the app) with the `xcodeproj`
+      gem. Bundle id `com.andrewralon.op1-lfo-hero.au`. Shared files get dual membership.
+      ✅ Target `OP1LFOHeroAU`, `SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated` (the app is MainActor). Shared: Models, DeviceProfile, DeviceProfiles, LfoKernel, LfoParamNames.
+- [x] 2.2 🤖 Info.plist: `NSExtensionPointIdentifier = com.apple.AudioUnit-UI`, an
+      `AudioComponents` entry (type `aumi`, D1 codes, `sandboxSafe`, tags `MIDI`, version).
+- [x] 2.3 🤖 `OP1LFOHeroAudioUnit: AUAudioUnit`: the parameter tree above; `midiOutputNames`;
+      `musicalContextBlock` and `transportStateBlock` captured in `allocateRenderResources`;
+      render handles parameter events, passes MIDI through, runs the kernel and merges by offset.
+      **One silent stereo output bus**: Logic is reported to skip the render block of some MIDI
+      FX without one (see Risks).
+      ✅ All logic is in `LfoRenderCore` (LfoKernel.swift: parameter events, an off-thread mailbox drained with `trylock`, kernel, MIDI merge), `@_noLocks`; the subclass in `AUExtension/` is glue. **Identifiers are frozen too:** through the AUv2 bridge, `auval` shows parameter IDs hashed from the identifier key path, not the addresses.
+- [x] 2.4 🤖 A minimal `AUViewController`: a text readout of the slots. Hosts show their generic
+      controls for the parameters.
+- [x] 2.5 🤖 `AudioUnitRenderTests`: instantiate the AU in-process (`registerSubclass`), fake the
+      musical-context and transport blocks, call `renderBlock`, capture `midiOutputEventBlock`
+      → assert bytes and offsets. Covers note pass-through ordering and parameter automation.
+      ✅ As `LfoRenderCoreTests` + `LfoParamTableTests` against the core (the `AUAudioUnit` subclass can't compile into the MainActor app target). The table equals `LfoSlot.make` for every device × param × track × wave.
+- [ ] 2.6 🙋 **Signing**: register the App ID `com.andrewralon.op1-lfo-hero.au` and run
+      `fastlane match development` and `match appstore` for it, or let Claude run them if the
+      match passphrase and API key are already on this Mac. Development builds can use automatic
+      signing until then.
+- [ ] 2.7 🤖 Build for: the simulator, iPad Pro Dawg, and "My Mac (Designed for iPad)". Install
+      on the iPad (standing permission).
+      ⏸ Simulator and Designed-for-iPad builds ✅ (automatic signing created the dev profile). iPad Pro Dawg was `unavailable` on 2026-11-27 — install when it is awake and connected.
+- [x] 2.8 🤖 On this Mac: launch the Designed-for-iPad app once so the extension registers, then
+      `auval -v aumi olfh Arln`. *Done when:* `AU VALIDATION SUCCEEDED`.
+
+### Phase 3: does it work in real hosts? (✋ gate: the go/no-go of the whole project)
+
+      ✅ **2026-11-27: `AU VALIDATION SUCCEEDED`.** Registered without launching the app: `pluginkit -a <DerivedData>/…/op1-lfo-hero.app/PlugIns/OP1LFOHeroAU.appex`. Only warning: `CurrentPreset` deprecated (bridge; goes with factory presets, 4.3).
+- [ ] 3.1 🙋 **Logic Pro for iPad** on iPad Pro Dawg, OP-1 on USB-C. Claude gives click-by-click
+      steps: a new project at 130 BPM → a software instrument track → MIDI FX → op1 lfo hero →
+      instrument = OP-1 as an external MIDI destination → play. *Pass:* p1/p2/p3 visibly move on
+      the OP-1, 3 bars per cycle.
+- [x] 3.2 🙋 **Logic Pro on the Mac**: does `andrew ralon: op1 lfo hero` appear under MIDI FX →
+      Audio Units? Same test, using the External Instrument plug-in → OP-1 Field. *Pass* → phase 6
+      is skipped. *Fail* → phase 6 moves up, before phase 5.
+      ✅ **PASSED 2026-11-27 (native macOS build, Logic Pro 13.0):** the screenshot LFOs audibly drive the
+      OP-1 over USB. Diagnostics line: `renders` climbing, `transport yes`, `context yes`, `midi out connected`.
+      Learned: Logic must be **restarted** to list a newly registered AU; it has to sit on the
+      **same strip** as External Instrument (on another track its MIDI goes to that track's instrument);
+      External MIDI tracks have no MIDI FX slot. **Bug to fix (phase 4):** Logic's Controls view shows raw
+      numbers for `param` and `rate` (`1 param: 4`, `1 rate: 7`): it ignores `implementorStringFromValueCallback`
+      for parameters without `valueStrings`. Needs static `valueStrings` (per-device param lists, or a tree
+      rebuild on device change — check how Logic handles that before choosing).
+- [ ] 3.3 🙋 (if installed) **AUM** on the iPad: the plug-in in a MIDI slot → OP-1, transport off,
+      `when stopped = free-run`.
+- [ ] 3.4 🤖 Add the results to `HARDWARE_CHECKLIST.md`, and a "Hardware findings" entry to
+      `RESEARCH.md`.
+
+### Phase 4: feature completeness (🤖, then a 🙋 check)
+
+- [ ] 4.1 🤖 Device switching: `param` strings follow the device; slots whose parameter does not
+      exist on the new device go dormant, not wrong.
+- [ ] 4.2 🤖 One-shots: manual trigger and note-on trigger; `keepsFinalValue` (slope/hold) as in
+      the app.
+- [ ] 4.3 🤖 State: `fullState` carries a schema version and the random seed; factory presets
+      ("screenshot", "slow filter sweep", "tremolo 1-4", …); user presets enabled.
+- [ ] 4.4 🤖 Tests for each item above.
+- [ ] 4.5 🙋 Ten-minute check in Logic: save the project, reopen it, automate `slot 1 · depth`,
+      switch the device.
+
+### Phase 5: real UI (🤖 build, 🙋 review)
+
+- [ ] 5.1 🤖 Extract the chip view and the `WaveformView` drawing into views that take plain
+      values (no `AppState`), used by the app **and** the plug-in. The app's UITests must stay
+      green.
+- [ ] 5.2 🤖 The plug-in panel: 8 slot rows (chip-style summary, tap to edit), a live waveform
+      with a playhead (the kernel publishes phases through a lock-free atomic snapshot, read at
+      30 Hz), the global clock controls. `LayoutMetrics` derived from the plug-in view's own size,
+      following the CLAUDE.md rules (no hardcoded points, lowercase text).
+- [ ] 5.3 🤖 Screenshots of the plug-in hosted in a test host app, at iPad and Mac sizes →
+      `/tmp/claude-ss/`.
+- [ ] 5.4 🙋 Review the screenshots and a hands-on session in Logic.
+
+### Phase 6: native macOS — **promoted to primary (D5), done before phase 3** (🤖)
+
+✅ 2026-11-27: targets `OP1LFOHeroMac` (container app "op1 lfo hero", `com.andrewralon.op1-lfo-hero.mac`, a page of
+Logic instructions) and `OP1LFOHeroMacAU` (`….mac.au`, the same sources, sandboxed, hardened runtime, macOS 14+);
+scheme `op1-lfo-hero-mac`. Launching the app registers the plug-in; `auval -v aumi olfh Arln` → **AU VALIDATION
+SUCCEEDED**. The iOS build's registration on this Mac was removed (`pluginkit -r`) so only one copy has the codes.
+
+- [x] 6.1 🤖 A macOS app target (a small container app: "open logic, find op1 lfo hero under
+      MIDI FX") embedding the same extension sources.
+- [ ] 6.2 🙋 Distribution choice: Mac App Store (a second listing, or universal purchase) vs
+      Developer ID + notarization (a direct download).
+- [x] 6.3 🤖 Build, `auval` ✅; then 🙋 the Logic Mac test from 3.2.
+
+### Phase 7: docs and release
+
+- [ ] 7.1 🤖 README section, in-app help copy ("use it in logic"), a CLAUDE.md section for the
+      extension (targets, codes, the address contract, how to run `auval`), `FEATURES.md`
+      entries, and the IAC-bus recipe for recording the CCs.
+- [ ] 7.2 🤖 Fastfile: add the extension's app identifier to the `match` calls; check that
+      `build_app` exports both profiles.
+- [ ] 7.3 🙋 App Store Connect: the "available on Mac" toggle (if D5 holds), a "What's New" text,
+      new screenshots per `SHIPPING.md`.
+- [ ] 7.4 🙋 TestFlight build → Logic for iPad and Logic Mac retest → submit.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Logic on Mac never calls a MIDI FX AU's render block on some machines (Apple forum thread 697640, M1 Pro) | The silent output bus (2.3); step 3.2 tests it on this Mac early, before any UI work |
+| Logic on Mac does not load a Designed-for-iPad AUv3 | Phase 6 |
+| Swift kernel allocates on the render thread | Test 1.5 fails loudly → the C++ fallback (D3) |
+| Kernel and app drift apart | Parity tests (1.3) run against `AutomationEngine` on every test run |
+| Hosts cache the parameter tree | Addresses frozen; device-dependent names come from callbacks, not by rebuilding the tree |
+| Sending CCs on a channel the user did not expect | Defaults touch only track 1's p1–p3; `on stop = hold` by default; no transport bindings |
+| The OP-1 echoes nothing, so delivery cannot be measured | As for the app: watch the device; the checklist in `HARDWARE_CHECKLIST.md` |
+
+## How we work through it
+
+1. Claude runs every 🤖 step in order, commits each phase on `feature/auv3-plugin` once you have
+   said commits are fine, and keeps this checklist current.
+2. At a ✋/🙋 step Claude stops with: what was done, exact steps for you, what "pass" looks like,
+   and what it will do next for each outcome.
+3. Decisions D1–D6 stand on their defaults until you change them. D1 must be settled before the
+   first TestFlight build.
 
 ---
 

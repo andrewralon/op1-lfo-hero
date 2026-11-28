@@ -2,6 +2,22 @@ import Foundation
 
 let PPQN = 24
 
+// MARK: - Tempo limits
+
+/// Lives here rather than on `AppState` so that files shared with the Audio Unit extension
+/// (`DeviceProfile.swift`) need nothing from the app target. `AppState.minBpm`/`maxBpm` alias these.
+enum TempoLimits {
+    /// Musical range for any tempo the app will accept or display. 0 is kept as a separate
+    /// sentinel meaning "slaved, no clock data yet", so it is deliberately outside this.
+    static let min = 20.0
+    /// The one tempo ceiling, used everywhere: what the app generates as clock master, the tempo LFO
+    /// range, the typed and scrubbed BPM, a saved tempo, and what it accepts from a device it follows.
+    /// Set to the highest of TE's own limits (OP-1 Field 440, TX-6 400, TP-7 shows 200 but is assumed to
+    /// cope with 400), so no device's real tempo is ever ignored: a TX-6 at 400 over Bluetooth read 300.0
+    /// when a lower ceiling rejected the reading. Becomes a per-device capability if it ever has to.
+    static let max = 440.0
+}
+
 // Rate spinbox value (1-8) → ticks per LFO cycle.
 // Index 1 = 8× (fastest), index 8 = 16b (slowest), matching the displayed labels 8→1.
 let RATE_TICKS: [Int: Int] = [

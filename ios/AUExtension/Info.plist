@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<key>AudioComponents</key>
+			<array>
+				<dict>
+					<!-- type/subtype/manufacturer are frozen at the first public release (plan D1):
+					     changing them orphans every saved host project. -->
+					<key>type</key>
+					<string>aumi</string>
+					<key>subtype</key>
+					<string>olfh</string>
+					<key>manufacturer</key>
+					<string>Arln</string>
+					<key>name</key>
+					<string>andrew ralon: op1 lfo hero</string>
+					<key>description</key>
+					<string>op1 lfo hero</string>
+					<key>version</key>
+					<integer>65536</integer>
+					<key>factoryFunction</key>
+					<string>$(PRODUCT_MODULE_NAME).AudioUnitViewController</string>
+					<key>sandboxSafe</key>
+					<true/>
+					<key>tags</key>
+					<array>
+						<string>MIDI</string>
+					</array>
+				</dict>
+			</array>
+		</dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.AudioUnit-UI</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).AudioUnitViewController</string>
+	</dict>
+</dict>
+</plist>
