@@ -353,14 +353,14 @@ private struct LiveWaveform: View {
                 func y(_ fraction: Double) -> CGFloat {   // 0…1 of the range → canvas y
                     CGFloat(inset + (1 - min(max(fraction, 0), 1)) * (1 - 2 * inset)) * size.height
                 }
-                // Grid: each beat of the meter faint, each bar stronger (too dense: bars only).
+                // Grid: each beat of the meter faint, each bar whiter (still dimmer than the playhead).
                 let perBar = max(1, Int((bar / step).rounded()))
                 let lines = Int((window / step).rounded())
                 for k in 0...lines where lines <= 64 || k % perBar == 0 {
                     let x = size.width * CGFloat(Double(k) * step / window)
                     var p = Path()
                     p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height))
-                    ctx.stroke(p, with: .color(k % perBar == 0 ? C.dim : C.groove), lineWidth: 1)
+                    ctx.stroke(p, with: .color(k % perBar == 0 ? C.white.opacity(0.4) : C.groove), lineWidth: 1)
                 }
                 var mid = Path()
                 mid.move(to: CGPoint(x: 0, y: y(0.5))); mid.addLine(to: CGPoint(x: size.width, y: y(0.5)))
