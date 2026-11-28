@@ -256,14 +256,20 @@ struct LfoClockSettings: Equatable {
     var mode: Mode = .followHost
     /// LFO tempo as a fraction of the host's, in `.followHost`. 2/3: 130 bpm → 86.67 bpm.
     var ratio: Double = 2.0 / 3.0
+    /// In `.followHost`, ignore `ratio` and fit four LFO beats to each of the host's bars, in
+    /// whatever time signature: 4/4 → × 1, 6/8 and 3/4 → × 4/3, 7/8 → × 8/7. Bar-length rates
+    /// (4, 8, 16 beats) then land on the host's bar lines.
+    var perBar = false
     var fixedBpm: Double = 120
     var whenStopped: WhenStopped = .silent
     var onStop: OnStop = .hold
 
-    /// The ratios offered by the plug-in's clock-ratio parameter, in menu order.
+    /// The ratios offered by the plug-in's clock-ratio parameter, in menu order. **Append only:**
+    /// a saved project stores the index. Value 0 is not a ratio: it means `perBar`.
     static let ratios: [(label: String, value: Double)] = [
         ("× 1/2", 1.0 / 2), ("× 2/3", 2.0 / 3), ("× 3/4", 3.0 / 4), ("× 1", 1),
         ("× 4/3", 4.0 / 3), ("× 3/2", 3.0 / 2), ("× 2", 2),
+        ("4 per bar", 0),
     ]
 }
 
@@ -285,6 +291,12 @@ struct LfoHostTiming {
     var tempo: Double
     var sampleRate: Double
     var frames: Int
+    /// The time signature, in host beats (quarter notes: Logic's tempo is always quarter notes).
+    /// 4/4 → 4 and 1, 6/8 → 3 and 0.5. Hosts that do not say leave 4/4.
+    var beatsPerBar: Double = 4
+    var meterBeat: Double = 1
+    /// Host beat of the current bar's downbeat.
+    var barStart: Double = 0
 }
 
 /// A caller-owned output buffer. Never grows: events past `capacity` are counted and dropped.
@@ -340,6 +352,9 @@ struct LfoKernel: ~Copyable {
     private var expectedBeat = 0.0
     /// LFO-clock beat position while free-running with the host stopped.
     private var freeLfoBeat = 0.0
+    /// The host's time signature, from the last buffer (see `LfoHostTiming`).
+    private(set) var beatsPerBar = 4.0
+    private(set) var meterBeat = 1.0
     /// Mixed into every random slot's seed; saved with the plug-in state so a bounce repeats.
     var randomSeed: UInt64 = 0x6F70_316C_666F_6821
 
@@ -500,7 +515,7 @@ struct LfoKernel: ~Copyable {
     func lfoBpm(hostTempo: Double) -> Double {
         let bpm: Double
         switch clock.mode {
-        case .followHost: bpm = hostTempo * clock.ratio
+        case .followHost: bpm = hostTempo * hostRatio
         case .fixedBpm:   bpm = clock.fixedBpm
         }
         // TempoLimits.min ... 2 × TempoLimits.max, as literals: reading the `static let`s is an
@@ -508,11 +523,20 @@ struct LfoKernel: ~Copyable {
         return bpm < 20 ? 20 : (bpm > 880 ? 880 : bpm)
     }
 
+    /// LFO beats per host beat, in `.followHost` (before `lfoBpm`'s clamp).
+    var hostRatio: Double { clock.perBar ? 4 / beatsPerBar : clock.ratio }
+
+    /// The host's bar and the meter's beat, in LFO beats, for drawing a grid; 0 when the LFO
+    /// clock does not follow the host (a fixed bpm has no relation to its bars).
+    var barLfoBeats: Double { clock.mode == .followHost ? beatsPerBar * hostRatio : 0 }
+    var meterBeatLfoBeats: Double { clock.mode == .followHost ? meterBeat * hostRatio : 0 }
+
     /// Render one buffer: map the host's beat range onto LFO-clock ticks and evaluate each one
     /// at its sample offset. Real-time safe — no locks, no allocation.
     @_noLocks
     mutating func render(_ t: LfoHostTiming, into sink: inout LfoEventSink) {
         guard t.frames > 0, t.sampleRate > 0, t.tempo > 0 else { return }
+        if t.beatsPerBar > 0 && t.meterBeat > 0 { beatsPerBar = t.beatsPerBar; meterBeat = t.meterBeat }
         let bpm = lfoBpm(hostTempo: t.tempo)
         let lfoBeatsInBuffer = Double(t.frames) / t.sampleRate * bpm / 60
 
@@ -529,7 +553,15 @@ struct LfoKernel: ~Copyable {
             }
             wasPlaying = true
             expectedBeat = t.beat + Double(t.frames) / t.sampleRate * t.tempo / 60
-            start = t.beat * (bpm / t.tempo)
+            if clock.perBar && clock.mode == .followHost {
+                // Count from the bar's downbeat, so every downbeat is a multiple of 4 LFO beats even
+                // after a time-signature change. The bar number is the downbeat over the current
+                // bar length: exact while the meter holds, and still a whole number after a change.
+                let bars = kRound(t.barStart / beatsPerBar)
+                start = bars * 4 + (t.beat - t.barStart) * (bpm / t.tempo)
+            } else {
+                start = t.beat * (bpm / t.tempo)
+            }
             freeLfoBeat = start + lfoBeatsInBuffer
             displayBeat = freeLfoBeat
             displayRunning = true
@@ -867,6 +899,9 @@ struct LfoDisplaySnapshot: Equatable {
     var running: Bool
     /// Per slot: the last value sent, 0…1 of the parameter's range, or −1 for none.
     var levels: [Double]
+    /// The host's bar and its meter's beat, in LFO beats; 0 when unknown (fixed bpm).
+    var barBeats: Double = 0
+    var meterBeat: Double = 0
 }
 
 struct LfoRenderCore: ~Copyable {
@@ -895,7 +930,9 @@ struct LfoRenderCore: ~Copyable {
     /// Written at the end of every render for the plug-in panel; read with `displaySnapshot()`.
     /// Layout: [0] LFO beat, [1] LFO bpm, [2] running (0/1), [3 + slot] last value as 0…1 or −1.
     private let display: UnsafeMutablePointer<Double>
-    private static let displayCount = 3 + LfoKernel.capacity
+    /// beat, bpm, running, bar, meter beat, then one level per slot.
+    private static let displayHeader = 5
+    private static let displayCount = displayHeader + LfoKernel.capacity
 
     init() {
         let n = LfoParamAddress.count
@@ -945,9 +982,9 @@ struct LfoRenderCore: ~Copyable {
     /// Doubles (atomic on every Apple CPU) written once per buffer; at worst one buffer old.
     func displaySnapshot() -> LfoDisplaySnapshot {
         var levels = [Double](repeating: -1, count: LfoKernel.capacity)
-        for i in 0..<LfoKernel.capacity { levels[i] = display[3 + i] }
+        for i in 0..<LfoKernel.capacity { levels[i] = display[Self.displayHeader + i] }
         return LfoDisplaySnapshot(lfoBeat: display[0], lfoBpm: display[1], running: display[2] > 0.5,
-                                  levels: levels)
+                                  levels: levels, barBeats: display[3], meterBeat: display[4])
     }
 
     // MARK: Render thread
@@ -1024,11 +1061,13 @@ struct LfoRenderCore: ~Copyable {
         display[0] = kernel.displayBeat
         display[1] = kernel.lfoBpm(hostTempo: tempo)
         display[2] = kernel.displayRunning ? 1 : 0
+        display[3] = kernel.barLfoBeats
+        display[4] = kernel.meterBeatLfoBeats
         var i = 0
         while i < LfoKernel.capacity {
             let v = kernel.lastSent(i)
             let top = kernel.slot(i).valueMax
-            display[3 + i] = v < 0 || top <= 0 ? -1 : v / top
+            display[Self.displayHeader + i] = v < 0 || top <= 0 ? -1 : v / top
             i += 1
         }
     }
@@ -1085,7 +1124,9 @@ struct LfoRenderCore: ~Copyable {
         if globalsDirty {
             globalsDirty = false
             kernel.clock.mode = flag(LfoParamAddress.clockMode) ? .fixedBpm : .followHost
-            kernel.clock.ratio = table.ratio(index(LfoParamAddress.clockRatio))
+            let ratio = table.ratio(index(LfoParamAddress.clockRatio))
+            kernel.clock.perBar = ratio == 0
+            kernel.clock.ratio = ratio == 0 ? 1 : ratio
             kernel.clock.fixedBpm = Double(raw[Int(LfoParamAddress.fixedBpm)])
             kernel.clock.onStop = flag(LfoParamAddress.onStop) ? .returnToRest : .hold
         }

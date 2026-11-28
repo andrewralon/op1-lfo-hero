@@ -302,6 +302,71 @@ final class LfoKernelHostSyncTests: XCTestCase {
         XCTAssertGreaterThan(sent, 100)
     }
 
+    // MARK: 4 per bar (the host's time signature)
+
+    private func meter(_ beat: Double, _ beatsPerBar: Double, _ meterBeat: Double, barStart: Double? = nil,
+                       tempo: Double = 130) -> LfoHostTiming {
+        LfoHostTiming(playing: true, beat: beat, tempo: tempo, sampleRate: 48_000, frames: 512,
+                      beatsPerBar: beatsPerBar, meterBeat: meterBeat,
+                      barStart: barStart ?? (beat / beatsPerBar).rounded(.down) * beatsPerBar)
+    }
+
+    /// 6/8 is 3 quarter notes a bar, so 4 LFO beats a bar is × 4/3, and rate "2" (8 LFO beats)
+    /// is exactly 2 bars: the same value at the same point of every second bar.
+    func testPerBarFitsFourLfoBeatsToEachBarIn68() {
+        var k = screenshotKernel()
+        k.clock.perBar = true
+        var p1: [(beat: Double, value: UInt8)] = []
+        var beat = 0.0
+        for _ in 0..<1_000 {
+            for e in collect({ k.render(meter(beat, 3, 0.5), into: &$0) }) where e.data1 == 46 {
+                p1.append((beat + Double(e.offset) / 48_000 * 130 / 60, e.data2))
+            }
+            beat += 512.0 / 48_000 * 130 / 60
+        }
+        XCTAssertEqual(k.lfoBpm(hostTempo: 130), 130 * 4 / 3, accuracy: 1e-9)
+        XCTAssertEqual(k.barLfoBeats, 4, accuracy: 1e-12)
+        XCTAssertEqual(k.meterBeatLfoBeats, 2.0 / 3, accuracy: 1e-12)
+        let at = { (b: Double) in p1.last { $0.beat <= b + 1e-9 }!.value }
+        for b in stride(from: 0.25, to: 6, by: 0.5) {
+            XCTAssertEqual(at(b), at(b + 6), "beat \(b)")      // 2 bars of 6/8 later
+        }
+        XCTAssertEqual(at(1.5), 127)   // a quarter of the cycle: half a bar in, the peak
+    }
+
+    /// In 4/4, 4 per bar is × 1: byte for byte the same.
+    func testPerBarIn44IsTimesOne() {
+        var a = screenshotKernel(); a.clock.perBar = true
+        var b = screenshotKernel(); b.clock.ratio = 1
+        var beat = 0.0
+        for _ in 0..<300 {
+            let ea = collect { a.render(meter(beat, 4, 1), into: &$0) }
+            let eb = collect { b.render(meter(beat, 4, 1), into: &$0) }
+            XCTAssertEqual(ea, eb)
+            beat += 512.0 / 48_000 * 130 / 60
+        }
+    }
+
+    /// After a time-signature change, each downbeat is still a multiple of 4 LFO beats.
+    func testPerBarCountsFromTheDownbeat() {
+        var k = screenshotKernel()
+        k.clock.perBar = true
+        // Two bars of 4/4 (beats 0-8), then 6/8: its first bar starts at host beat 8.
+        _ = collect { k.render(meter(8, 3, 0.5, barStart: 8), into: &$0) }
+        let perBuffer = 512.0 / 48_000 * (130 * 4 / 3) / 60
+        let atDownbeat = k.displayBeat - perBuffer
+        XCTAssertEqual(atDownbeat.truncatingRemainder(dividingBy: 4), 0, accuracy: 1e-9)
+    }
+
+    /// The other ratios ignore the meter: saved projects keep their meaning.
+    func testRatiosIgnoreTheMeter() {
+        var k = screenshotKernel()
+        _ = collect { k.render(meter(5, 3, 0.5), into: &$0) }
+        XCTAssertEqual(k.lfoBpm(hostTempo: 130), 130 * 2 / 3, accuracy: 1e-9)
+        XCTAssertEqual(k.displayBeat, (5 + 512.0 / 48_000 * 130 / 60) * 2 / 3, accuracy: 1e-9)
+        XCTAssertEqual(k.barLfoBeats, 2, accuracy: 1e-12)       // a 6/8 bar at × 2/3
+    }
+
     func testFixedBpmIgnoresHostTempo() {
         var k = screenshotKernel()
         k.clock.mode = .fixedBpm

@@ -134,10 +134,17 @@ struct LfoSlotSummary {
         return 8
     }
 
-    /// "8 beats", "1/8 beat", "2.31 s": what the rate means, beside its menu.
-    var rateMeaning: String {
+    /// "2 bars", "8 beats", "1/8 beat", "2.31 s": what the rate means, beside its menu. In whole
+    /// bars when it is a whole number of the host's bars (`barBeats`: a bar in LFO beats, 0 = unknown).
+    func rateMeaning(barBeats: Double) -> String {
         if let ticks = RATE_TICKS[rateIndex] {
             let beats = Double(ticks) * wave.cycleMultiplier / Double(PPQN)
+            if barBeats > 0 {
+                let bars = beats / barBeats
+                if bars >= 1 && abs(bars - bars.rounded()) < 1e-6 {
+                    return "\(Int(bars.rounded())) bar\(bars.rounded() == 1 ? "" : "s")"
+                }
+            }
             if beats >= 1 { return "\(Int(beats)) beat\(beats == 1 ? "" : "s")" }
             return "1/\(Int((1 / beats).rounded())) beat"
         }
@@ -304,12 +311,13 @@ private struct LiveBpm: View {
 
 // MARK: Waveform
 
-/// Every enabled LFO over 8 LFO-clock beats, drawn as the values it sends (0-99 bottom to top),
-/// with the playhead and each LFO's last sent value. The window steps every 8 beats.
+/// Every enabled LFO over about 8 LFO-clock beats, in whole host bars, drawn as the values it
+/// sends (0-99 bottom to top), with the playhead and each LFO's last sent value. The grid is the
+/// host's time signature: a line per beat of the meter, stronger at each bar. The window steps
+/// a whole window at a time.
 private struct LiveWaveform: View {
     @ObservedObject var model: LfoPanelModel
     @Environment(\.panelMetrics) private var m
-    private static let window = 8.0
 
     /// A curve's number on a patch of background, so the line it sits on does not hide it.
     /// `p` is its bottom-left corner; with no room above, it drops `clearance` below instead.
@@ -336,30 +344,36 @@ private struct LiveWaveform: View {
                 ?? LfoDisplaySnapshot(lfoBeat: 0, lfoBpm: 0, running: false, levels: [])
             let slots = (0..<LfoKernel.capacity).map { model.slot($0) }
             let selected = model.selected
+            // Not following the host (fixed bpm): plain 4-beat groups.
+            let bar = snap.barBeats > 0 ? snap.barBeats : 4
+            let step = snap.meterBeat > 0 ? snap.meterBeat : 1
+            let window = max(1, (8 / bar).rounded()) * bar
             Canvas { ctx, size in
                 let inset = m.waveInset
                 func y(_ fraction: Double) -> CGFloat {   // 0…1 of the range → canvas y
                     CGFloat(inset + (1 - min(max(fraction, 0), 1)) * (1 - 2 * inset)) * size.height
                 }
-                // Beat grid: every beat faint, every 4 a little stronger.
-                for b in 0...Int(Self.window) {
-                    let x = size.width * CGFloat(Double(b) / Self.window)
+                // Grid: each beat of the meter faint, each bar stronger (too dense: bars only).
+                let perBar = max(1, Int((bar / step).rounded()))
+                let lines = Int((window / step).rounded())
+                for k in 0...lines where lines <= 64 || k % perBar == 0 {
+                    let x = size.width * CGFloat(Double(k) * step / window)
                     var p = Path()
                     p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height))
-                    ctx.stroke(p, with: .color(b % 4 == 0 ? C.border : C.groove), lineWidth: 1)
+                    ctx.stroke(p, with: .color(k % perBar == 0 ? C.dim : C.groove), lineWidth: 1)
                 }
                 var mid = Path()
                 mid.move(to: CGPoint(x: 0, y: y(0.5))); mid.addLine(to: CGPoint(x: size.width, y: y(0.5)))
                 ctx.stroke(mid, with: .color(C.groove), lineWidth: 1)
 
-                let start = snap.running ? (snap.lfoBeat / Self.window).rounded(.down) * Self.window : 0
+                let start = snap.running ? (snap.lfoBeat / window).rounded(.down) * window : 0
                 // The selected slot last, so it is on top.
                 let order = (0..<slots.count).filter { $0 != selected } + [selected]
                 for i in order where slots[i].on {
                     let s = slots[i]
                     let pts = lfoCurvePoints(
                         wave: s.wave, cycleBeats: s.cycleBeats(lfoBpm: snap.lfoBpm), inverted: s.inverted,
-                        size: size, startBeat: start, windowBeats: Self.window,
+                        size: size, startBeat: start, windowBeats: window,
                         map: { v in Double(y((Double(s.center) + v * Double(s.depth)) / 99)) / Double(size.height) })
                     var path = Path()
                     path.addLines(pts)
@@ -375,7 +389,7 @@ private struct LiveWaveform: View {
                 }
 
                 guard snap.running else { return }
-                let x = size.width * CGFloat((snap.lfoBeat - start) / Self.window)
+                let x = size.width * CGFloat((snap.lfoBeat - start) / window)
                 var head = Path()
                 head.move(to: CGPoint(x: x, y: 0)); head.addLine(to: CGPoint(x: x, y: size.height))
                 ctx.stroke(head, with: .color(C.white.opacity(0.8)), lineWidth: 1)
@@ -525,11 +539,14 @@ private struct SlotEditor: View {
                             model.choose(model.slotAddress(F.rate), $0)
                         }
                         // A fixed width, so the mode column does not move as the rate changes.
-                        Text(s.rateMeaning)
-                            .font(.system(size: m.small, design: .monospaced))
-                            .foregroundStyle(C.dim)
-                            .lineLimit(1)
-                            .frame(width: m.meaningW, alignment: .leading)
+                        // Polled: the host's bar length can change without any parameter moving.
+                        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                            Text(s.rateMeaning(barBeats: model.source?.snapshot().barBeats ?? 0))
+                                .font(.system(size: m.small, design: .monospaced))
+                                .foregroundStyle(C.dim)
+                                .lineLimit(1)
+                        }
+                        .frame(width: m.meaningW, alignment: .leading)
                     }
                     label("mode")
                     MenuField(options: LfoParamNames.modes, selection: s.mode) {

@@ -23,6 +23,9 @@ final class LfoHostBlocks {
     var renders = 0
     var sent = 0
     var lastBeat = 0.0
+    var lastBarStart = 0.0
+    var meterNumerator = 0          // 0 until the host gives a time signature
+    var meterDenominator = 0
     var lastTempo = 0.0
     var playing = false
     var hasTransport = false
@@ -117,10 +120,18 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             var timing = LfoHostTiming(playing: false, beat: 0, tempo: 120,
                                        sampleRate: host.sampleRate, frames: Int(frameCount))
             if let ctx = host.musicalContext {
-                var tempo = 0.0, beat = 0.0
-                if ctx(&tempo, nil, nil, &beat, nil, nil), tempo > 0 {
+                var tempo = 0.0, beat = 0.0, numerator = 0.0, denominator = 0, downbeat = 0.0
+                if ctx(&tempo, &numerator, &denominator, &beat, nil, &downbeat), tempo > 0 {
                     timing.tempo = tempo
                     timing.beat = beat
+                    if numerator > 0 && denominator > 0 {
+                        // Beats are quarter notes whatever the meter: 6/8 is 3 per bar.
+                        timing.meterBeat = 4 / Double(denominator)
+                        timing.beatsPerBar = numerator * timing.meterBeat
+                        timing.barStart = downbeat
+                        host.meterNumerator = Int(numerator)
+                        host.meterDenominator = denominator
+                    }
                 }
             }
             var hasTransport = false
@@ -138,6 +149,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             host.renders &+= 1
             host.sent &+= core.pointee.outCount
             host.lastBeat = timing.beat
+            host.lastBarStart = timing.barStart
             host.lastTempo = timing.tempo
             host.playing = timing.playing
             host.hasTransport = hasTransport
@@ -294,11 +306,14 @@ extension OP1LFOHeroAudioUnit: LfoPanelSource {
         }
         // The host has not called render yet, so there is no tempo or MIDI out to report.
         if h.renders == 0 { return LfoPanelStatus(alert: alert, detail: "") }
-        let detail = "host \(String(format: "%.2f", h.lastTempo)) bpm · midi out "
+        let meter = h.meterNumerator > 0 ? " \(h.meterNumerator)/\(h.meterDenominator)" : ""
+        let detail = "host \(String(format: "%.2f", h.lastTempo)) bpm\(meter) · midi out "
             + (h.hasMidiOut ? "connected" : "none") + " · sent \(h.sent)"
         return LfoPanelStatus(alert: alert, detail: detail)
     }
 
-    /// For the 1 s log line.
-    var statusLine: String { panelStatus.line }
+    /// For the 1 s log line, with the raw beat and downbeat (to check a host's beat units).
+    var statusLine: String {
+        panelStatus.line + String(format: " · beat %.3f · bar from %.3f", host.lastBeat, host.lastBarStart)
+    }
 }

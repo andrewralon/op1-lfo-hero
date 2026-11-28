@@ -316,6 +316,17 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       Round 2: "stopped: press play in your host" moved from the waveform (the curves hid it) to the
       front of the footer status, in yellow; with no host transport it reads "no transport: set
       when stopped to free-run" instead. `--panel-snapshot … --stopped` renders that state.
+      Round 3: **time signatures.** The user's project is 6/8, and the panel assumed 4/4. Logic's
+      tempo and AU beat positions are quarter notes in every meter (Apple's guide: the tempo
+      "always relates to quarter notes"), so a 6/8 bar is 3 beats and the power-of-two rates never
+      land on its bar lines. Added a ratio option **"4 per bar"** (appended: index 7, so saved
+      projects keep their meaning; ratio value 0 is its marker): four LFO beats per host bar in any
+      meter (4/4 → × 1, 6/8 and 3/4 → × 4/3, 7/8 → × 8/7), counted from each bar's downbeat, so
+      rate 4/8/16 = 1/2/4 bars. The AU now reads the numerator, denominator and downbeat from the
+      musical context. The waveform grid is the host's meter (a line per meter beat, bars
+      brighter) over whole bars; rate meanings read "2 bars" when they are a whole number of bars;
+      the footer shows the meter. Snapshot flags `--meter 6/8 --ratio "4 per bar"`.
+      ☐ Confirm in Logic that the footer reads 6/8 and the log's "bar from" values step by 3.
 
 ### Phase 6: native macOS — **promoted to primary (D5), done before phase 3** (🤖)
 

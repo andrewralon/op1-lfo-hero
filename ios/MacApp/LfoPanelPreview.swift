@@ -12,6 +12,9 @@ final class LfoPreviewSource: LfoPanelSource {
     private let tempo = 130.0
     private let sampleRate = 48_000.0
     private let frames = 480          // 10 ms buffers
+    /// The pretend host's time signature, in quarter-note beats (4/4 unless `--meter` says).
+    var beatsPerBar = 4.0
+    var meterBeat = 1.0
 
     init(running: Bool) {
         core = .allocate(capacity: 1)
@@ -36,7 +39,9 @@ final class LfoPreviewSource: LfoPanelSource {
     }
 
     private func renderBuffer() {
-        let timing = LfoHostTiming(playing: true, beat: beat, tempo: tempo, sampleRate: sampleRate, frames: frames)
+        let timing = LfoHostTiming(playing: true, beat: beat, tempo: tempo, sampleRate: sampleRate, frames: frames,
+                                   beatsPerBar: beatsPerBar, meterBeat: meterBeat,
+                                   barStart: (beat / beatsPerBar).rounded(.down) * beatsPerBar)
         core.pointee.render(sampleTime: sampleTime, timing: timing, events: nil)
         sampleTime += Int64(frames)
         beat += Double(frames) / sampleRate * tempo / 60
@@ -68,7 +73,7 @@ struct PanelPreviewView: View {
     }
 }
 
-/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped]`: render the panel off screen, with the
+/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped] [--meter 6/8] [--ratio "4 per bar"]`: render the panel off screen, with the
 /// engine 5⅓ LFO beats in, write a PNG and quit. For reviewing the layout without a host. The app
 /// is sandboxed, so the PNG usually lands in its container's tmp folder; the path is printed.
 enum PanelSnapshot {
@@ -84,6 +89,17 @@ enum PanelSnapshot {
         }
 
         let source = LfoPreviewSource(running: false)
+        if let k = args.firstIndex(of: "--meter"), k + 1 < args.count {
+            let nd = args[k + 1].split(separator: "/").compactMap { Double($0) }
+            if nd.count == 2, nd[0] > 0, nd[1] > 0 {
+                source.meterBeat = 4 / nd[1]
+                source.beatsPerBar = nd[0] * source.meterBeat
+            }
+        }
+        if let k = args.firstIndex(of: "--ratio"), k + 1 < args.count,
+           let i = LfoClockSettings.ratios.firstIndex(where: { $0.label == args[k + 1] }) {
+            source.set(LfoParamAddress.clockRatio, Float(i), .value)
+        }
         // 8 host beats × 2/3 = 5⅓ LFO beats; `--stopped` leaves the host stopped instead.
         if !args.contains("--stopped") { source.advance(hostBeats: 8) }
         let model = LfoPanelModel()

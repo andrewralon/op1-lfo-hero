@@ -236,6 +236,30 @@ final class LfoRenderCoreTests: XCTestCase {
         XCTAssertGreaterThan(snap.levels[0], 0.69)
     }
 
+    /// The ratio menu is a saved index: the first seven never move, "4 per bar" is appended.
+    func testRatioMenuIsAppendOnly() {
+        XCTAssertEqual(LfoClockSettings.ratios.map(\.label),
+                       ["× 1/2", "× 2/3", "× 3/4", "× 1", "× 4/3", "× 3/2", "× 2", "4 per bar"])
+        let frozen: [Double] = [0.5, 2.0 / 3.0, 0.75, 1.0, 4.0 / 3.0, 1.5, 2.0]
+        XCTAssertEqual(Array(LfoClockSettings.ratios.prefix(7).map(\.value)), frozen)
+    }
+
+    func testPerBarFromTheParameterAndTheSnapshotsBars() {
+        var core = LfoRenderCore()
+        core.set(LfoParamAddress.clockRatio, 7)    // 4 per bar
+        let t = LfoHostTiming(playing: true, beat: 0, tempo: 130, sampleRate: 48_000, frames: 512,
+                              beatsPerBar: 3, meterBeat: 0.5, barStart: 0)
+        core.render(sampleTime: 0, timing: t, events: nil)
+        let snap = core.displaySnapshot()
+        XCTAssertEqual(snap.lfoBpm, 130 * 4 / 3, accuracy: 1e-9)
+        XCTAssertEqual(snap.barBeats, 4, accuracy: 1e-12)
+        XCTAssertEqual(snap.meterBeat, 2.0 / 3, accuracy: 1e-12)
+
+        core.set(LfoParamAddress.clockMode, 1)     // fixed bpm: no bars to show
+        core.render(sampleTime: 512, timing: t, events: nil)
+        XCTAssertEqual(core.displaySnapshot().barBeats, 0)
+    }
+
     func testDisplaySnapshotStopsWithTheHost() {
         var core = LfoRenderCore()
         core.render(sampleTime: 0, timing: timing(0), events: nil)
