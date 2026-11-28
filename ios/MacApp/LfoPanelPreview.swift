@@ -65,7 +65,7 @@ struct PanelPreviewView: View {
     }
 }
 
-/// `--panel-snapshot <path.png> [--size 780x460]`: render the panel off screen, with the
+/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8]`: render the panel off screen, with the
 /// engine 5⅓ LFO beats in, write a PNG and quit. For reviewing the layout without a host. The app
 /// is sandboxed, so the PNG usually lands in its container's tmp folder; the path is printed.
 enum PanelSnapshot {
@@ -84,6 +84,10 @@ enum PanelSnapshot {
         source.advance(hostBeats: 8)        // 8 host beats × 2/3 = 5⅓ LFO beats
         let model = LfoPanelModel()
         model.source = source
+        if let k = args.firstIndex(of: "--slot"), k + 1 < args.count, let n = Int(args[k + 1]),
+           (1...LfoKernel.capacity).contains(n) {
+            model.selected = n - 1
+        }
         let hosting = NSHostingView(rootView: LfoPanelView(model: model))
         hosting.frame = CGRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)

@@ -265,7 +265,8 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       frozen; user presets via the base class. auval: `HAS FACTORY PRESETS`, CurrentPreset warning gone.
       **Gotcha:** run `auval` straight after a rebuild and the *previous* build's extension process may still
       answer: every parameter read back 0 and validation failed once, then passed twice. Re-run before
-      believing an auval failure after a rebuild.
+      believing an auval failure after a rebuild. "didn't find the component" right after
+      `pluginkit -a` is the same thing: it passed on the third run (2026-11-28).
 - [x] 4.4 🤖 Tests for each item above.
 - [x] 4.5 🙋 Ten-minute check in Logic: save the project, reopen it, automate `slot 1 · depth`,
       switch the device.
@@ -301,10 +302,17 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       `/tmp/claude-ss/`.
       ✅ The Mac app is the test host: "preview the plug-in's panel" opens the panel on the real
       engine clocked at 130 bpm (no MIDI), and `"op1 lfo hero" --panel-snapshot <name>.png
-      [--size WxH]` writes a PNG into the app's sandbox tmp
+      [--size WxH] [--slot N]` writes a PNG into the app's sandbox tmp
       (`~/Library/Containers/com.andrewralon.op1-lfo-hero.mac/Data/tmp/`) and quits. Checked at
       600×380, 780×460 (default) and 1100×650. iPad: not yet (needs an iOS host; see 2.7/3.3).
 - [ ] 5.4 🙋 Review the screenshots and a hands-on session in Logic.
+      Round 1 (2026-11-28): works in Logic. Changes asked for, done: no title of our own (Logic
+      already names the plug-in at the bottom of its window, and a plug-in cannot remove that);
+      chip text no longer shrinks (`minimumScaleFactor` scaled the text but not the ⇅ image, so
+      inverted rows came out small); invert is a second click on the selected track button, whose
+      label then turns upside down (as in the app; picking another track resets it); track buttons
+      are square at the menus' height (`fieldH`); wave sits beside param and mode beside rate (a
+      `Grid`, with a spare-width column so the second column stays close).
 
 ### Phase 6: native macOS — **promoted to primary (D5), done before phase 3** (🤖)
 

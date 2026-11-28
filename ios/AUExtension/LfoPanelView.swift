@@ -163,8 +163,9 @@ struct PanelMetrics {
     var small: CGFloat { h * 0.025 }
     var corner: CGFloat { h * 0.008 }
     var dot: CGFloat { h * 0.022 }
-    var labelW: CGFloat { w * 0.075 }
-    var trackBtn: CGFloat { h * 0.058 }
+    /// The height of every boxed control (menus, chips), and the side of a track button.
+    var fieldH: CGFloat { font * 1.25 + innerPad * 2 }
+    var meaningW: CGFloat { w * 0.085 }
     var valueW: CGFloat { w * 0.04 }
     var innerPad: CGFloat { w * 0.006 }
     var waveStroke: CGFloat { h * 0.006 }
@@ -230,10 +231,8 @@ private struct PanelHeader: View {
     @Environment(\.panelMetrics) private var m
 
     var body: some View {
+        // No title: the host names the plug-in on its own window (Logic: at the bottom).
         HStack(spacing: m.gap * 1.5) {
-            Text("op1 lfo hero")
-                .font(.system(size: m.title, weight: .semibold))
-            Spacer(minLength: m.gap)
             Labeled("device") {
                 MenuField(options: LfoParamNames.devices, selection: model.index(LfoParamAddress.device)) {
                     model.choose(LfoParamAddress.device, $0)
@@ -252,6 +251,7 @@ private struct PanelHeader: View {
                     model.choose(LfoParamAddress.clockRatio, $0)
                 }
             }
+            Spacer(minLength: m.gap)
             LiveBpm(model: model)
         }
     }
@@ -455,7 +455,7 @@ private struct SlotRow: View {
                 .font(.system(size: m.font, design: .monospaced))
                 .foregroundStyle(s.on ? C.white : C.dim)
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .truncationMode(.tail)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, m.innerPad)
@@ -488,49 +488,62 @@ private struct SlotEditor: View {
                     model.choose(model.slotAddress(F.on), s.on ? 0 : 1)
                 }
             }
-            Row("track") {
-                HStack(spacing: m.gap * 0.5) {
-                    ForEach(0...model.profile.trackCount, id: \.self) { t in
-                        TrackButton(track: t, selected: s.track == t) {
-                            model.choose(model.slotAddress(F.track), t)
+            // Two columns of label + control, then spare width; sliders and the track buttons span all.
+            Grid(alignment: .leading, horizontalSpacing: m.gap, verticalSpacing: m.gap * 0.8) {
+                GridRow {
+                    label("track")
+                    HStack(spacing: m.gap * 0.5) {
+                        ForEach(0...model.profile.trackCount, id: \.self) { t in
+                            // As in the app: click the track again to invert, once more to undo.
+                            TrackButton(track: t, selected: s.track == t, inverted: s.track == t && s.inverted) {
+                                if s.track == t {
+                                    model.choose(model.slotAddress(F.invert), s.inverted ? 0 : 1)
+                                } else {
+                                    model.choose(model.slotAddress(F.track), t)
+                                    if s.inverted { model.choose(model.slotAddress(F.invert), 0) }
+                                }
+                            }
                         }
                     }
+                    .gridCellColumns(4)
                 }
-            }
-            Row("param") {
-                MenuField(options: LfoParamNames.params(device: model.device), selection: s.param) {
-                    model.choose(model.slotAddress(F.param(forDevice: model.device)), $0)
-                }
-            }
-            Row("wave") {
-                MenuField(options: LfoParamNames.waves, selection: LfoWave.allCases.firstIndex(of: s.wave) ?? 0) {
-                    model.choose(model.slotAddress(F.wave), $0)
-                }
-            }
-            Row("rate") {
-                HStack(spacing: m.gap) {
-                    MenuField(options: LfoParamNames.rates, selection: s.rateIndex - 1) {
-                        model.choose(model.slotAddress(F.rate), $0)
+                GridRow {
+                    label("param")
+                    MenuField(options: LfoParamNames.params(device: model.device), selection: s.param) {
+                        model.choose(model.slotAddress(F.param(forDevice: model.device)), $0)
                     }
-                    Text(s.rateMeaning)
-                        .font(.system(size: m.small, design: .monospaced))
-                        .foregroundStyle(C.dim)
-                }
-            }
-            Row("center") { ValueSlider(model: model, address: model.slotAddress(F.center)) }
-            Row("depth") { ValueSlider(model: model, address: model.slotAddress(F.depth)) }
-            Row("invert") {
-                HStack(spacing: m.gap) {
-                    ToggleChip(title: s.inverted ? "on" : "off", isOn: s.inverted) {
-                        model.choose(model.slotAddress(F.invert), s.inverted ? 0 : 1)
+                    label("wave")
+                    MenuField(options: LfoParamNames.waves, selection: LfoWave.allCases.firstIndex(of: s.wave) ?? 0) {
+                        model.choose(model.slotAddress(F.wave), $0)
                     }
-                    Spacer(minLength: m.gap)
-                    Text("mode")
-                        .font(.system(size: m.small))
-                        .foregroundStyle(C.dim)
+                }
+                GridRow {
+                    label("rate")
+                    HStack(spacing: m.gap) {
+                        MenuField(options: LfoParamNames.rates, selection: s.rateIndex - 1) {
+                            model.choose(model.slotAddress(F.rate), $0)
+                        }
+                        // A fixed width, so the mode column does not move as the rate changes.
+                        Text(s.rateMeaning)
+                            .font(.system(size: m.small, design: .monospaced))
+                            .foregroundStyle(C.dim)
+                            .lineLimit(1)
+                            .frame(width: m.meaningW, alignment: .leading)
+                    }
+                    label("mode")
                     MenuField(options: LfoParamNames.modes, selection: s.mode) {
                         model.choose(model.slotAddress(F.mode), $0)
                     }
+                    // Takes the spare width, so wave and mode sit just right of their neighbours.
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                }
+                GridRow {
+                    label("center")
+                    ValueSlider(model: model, address: model.slotAddress(F.center)).gridCellColumns(4)
+                }
+                GridRow {
+                    label("depth")
+                    ValueSlider(model: model, address: model.slotAddress(F.depth)).gridCellColumns(4)
                 }
             }
         }
@@ -538,6 +551,13 @@ private struct SlotEditor: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(C.bg2)
         .clipShape(RoundedRectangle(cornerRadius: m.corner))
+    }
+
+    private func label(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: m.small))
+            .foregroundStyle(C.dim)
+            .gridColumnAlignment(.trailing)
     }
 }
 
@@ -594,29 +614,6 @@ private struct Labeled<Content: View>: View {
     }
 }
 
-/// A label column and its control, for the editor.
-private struct Row<Content: View>: View {
-    let title: String
-    let content: Content
-    @Environment(\.panelMetrics) private var m
-
-    init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        HStack(spacing: m.gap) {
-            Text(title)
-                .font(.system(size: m.small))
-                .foregroundStyle(C.dim)
-                .frame(width: m.labelW, alignment: .trailing)
-            content
-            Spacer(minLength: 0)
-        }
-    }
-}
-
 /// A pop-up menu that looks like the rest of the panel, with a check on the current choice.
 private struct MenuField: View {
     let options: [String]
@@ -644,7 +641,7 @@ private struct MenuField: View {
             .font(.system(size: m.font, design: .monospaced))
             .foregroundStyle(C.text)
             .padding(.horizontal, m.gap)
-            .padding(.vertical, m.innerPad)
+            .frame(height: m.fieldH)
             .background(C.bg3)
             .clipShape(RoundedRectangle(cornerRadius: m.corner))
             .contentShape(Rectangle())
@@ -668,7 +665,7 @@ private struct ToggleChip: View {
                 .font(.system(size: m.font, design: .monospaced))
                 .foregroundStyle(isOn ? C.bg : C.text)
                 .padding(.horizontal, m.gap * 1.2)
-                .padding(.vertical, m.innerPad)
+                .frame(height: m.fieldH)
                 .background(isOn ? C.green : C.bg3)
                 .clipShape(RoundedRectangle(cornerRadius: m.corner))
                 .contentShape(Rectangle())
@@ -677,24 +674,28 @@ private struct ToggleChip: View {
     }
 }
 
+/// Square, as tall as the menus. Inverted, its label turns upside down (as in the app).
 private struct TrackButton: View {
     let track: Int
     let selected: Bool
+    let inverted: Bool
     let action: () -> Void
     @Environment(\.panelMetrics) private var m
 
     var body: some View {
         Button(action: action) {
             Text(track == 0 ? "m" : "\(track)")
-                .font(.system(size: m.font, weight: .semibold, design: .monospaced))
+                .font(.system(size: m.font * 1.1, weight: .bold, design: .monospaced))
+                .rotationEffect(inverted ? .degrees(180) : .zero)
                 .foregroundStyle(selected ? C.bg : trackColor(track))
-                .frame(width: m.trackBtn, height: m.trackBtn * 0.8)
+                .frame(width: m.fieldH, height: m.fieldH)
                 .background(selected ? trackColor(track) : C.bg3)
                 .clipShape(RoundedRectangle(cornerRadius: m.corner))
                 .contentShape(Rectangle())
         }
         .buttonStyle(ImmediateButtonStyle())
         .accessibilityLabel(track == 0 ? "master" : "track \(track)")
+        .accessibilityValue(selected ? (inverted ? "inverted" : "on") : "off")
     }
 }
 
