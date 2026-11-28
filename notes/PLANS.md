@@ -313,6 +313,9 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       label then turns upside down (as in the app; picking another track resets it); track buttons
       are square at the menus' height (`fieldH`); wave sits beside param and mode beside rate (a
       `Grid`, with a spare-width column so the second column stays close).
+      Round 2: "stopped: press play in your host" moved from the waveform (the curves hid it) to the
+      front of the footer status, in yellow; with no host transport it reads "no transport: set
+      when stopped to free-run" instead. `--panel-snapshot … --stopped` renders that state.
 
 ### Phase 6: native macOS — **promoted to primary (D5), done before phase 3** (🤖)
 

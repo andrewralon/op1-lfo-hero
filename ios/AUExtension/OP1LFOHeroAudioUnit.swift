@@ -283,11 +283,22 @@ extension OP1LFOHeroAudioUnit: LfoPanelSource {
 
     func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
 
-    var statusLine: String {
+    var panelStatus: LfoPanelStatus {
         let h = host
-        if h.renders == 0 { return "waiting for the host" }
-        let transport = !h.hasTransport ? "no transport" : (h.playing ? "playing" : "stopped")
-        return "host \(transport) · \(String(format: "%.2f", h.lastTempo)) bpm · midi out "
+        var alert: String?
+        if !core.pointee.displaySnapshot().running {
+            // A host with no transport never "plays": only free-run moves the LFOs there.
+            alert = h.renders > 0 && !h.hasTransport
+                ? "no transport: set when stopped to free-run"
+                : "stopped: press play in your host"
+        }
+        // The host has not called render yet, so there is no tempo or MIDI out to report.
+        if h.renders == 0 { return LfoPanelStatus(alert: alert, detail: "") }
+        let detail = "host \(String(format: "%.2f", h.lastTempo)) bpm · midi out "
             + (h.hasMidiOut ? "connected" : "none") + " · sent \(h.sent)"
+        return LfoPanelStatus(alert: alert, detail: detail)
     }
+
+    /// For the 1 s log line.
+    var statusLine: String { panelStatus.line }
 }

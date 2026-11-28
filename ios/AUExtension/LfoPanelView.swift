@@ -16,8 +16,17 @@ protocol LfoPanelSource: AnyObject {
     /// `event` brackets a drag with `.touch` … `.release`, so a host can record it as automation.
     func set(_ address: UInt64, _ value: Float, _ event: AUParameterAutomationEventType)
     func snapshot() -> LfoDisplaySnapshot
-    /// One line for the footer: is the host calling us, playing, is MIDI out connected.
-    var statusLine: String { get }
+    /// The footer: why nothing is moving (if it is not), then the host's tempo and MIDI out.
+    var panelStatus: LfoPanelStatus { get }
+}
+
+struct LfoPanelStatus {
+    /// Shown first and brighter, e.g. "stopped: press play in your host". nil while running.
+    var alert: String?
+    var detail: String
+
+    /// Both, for a log line.
+    var line: String { [alert, detail.isEmpty ? nil : detail].compactMap { $0 }.joined(separator: " · ") }
 }
 
 // MARK: - Model
@@ -395,14 +404,6 @@ private struct LiveWaveform: View {
                     ctx.draw(t.text, in: CGRect(origin: origin, size: sz))
                 }
             }
-            .overlay(alignment: .topLeading) {
-                if !snap.running {
-                    Text("stopped: press play in your host")
-                        .font(.system(size: m.small, design: .monospaced))
-                        .foregroundStyle(C.dim)
-                        .padding(m.innerPad)
-                }
-            }
         }
         .background(C.bg2)
         .clipShape(RoundedRectangle(cornerRadius: m.corner))
@@ -581,11 +582,14 @@ private struct PanelFooter: View {
             }
             Spacer(minLength: m.gap)
             TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                Text(model.source?.statusLine ?? "starting…")
+                // The alert used to sit on the waveform, where the curves hid it.
+                let st = model.source?.panelStatus ?? LfoPanelStatus(alert: nil, detail: "starting…")
+                let alert = st.alert.map { Text($0).foregroundColor(C.yellow) } ?? Text("")
+                let joiner = Text(st.alert != nil && !st.detail.isEmpty ? " · " : "")
+                (alert + joiner.foregroundColor(C.dim) + Text(st.detail).foregroundColor(C.dim))
                     .font(.system(size: m.small, design: .monospaced))
-                    .foregroundStyle(C.dim)
                     .lineLimit(1)
-                    .truncationMode(.head)
+                    .truncationMode(.tail)
             }
         }
     }

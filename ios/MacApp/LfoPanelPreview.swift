@@ -47,7 +47,10 @@ final class LfoPreviewSource: LfoPanelSource {
         core.pointee.set(address, value)
     }
     func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
-    var statusLine: String { "preview · host playing at 130 bpm · no midi out" }
+    var panelStatus: LfoPanelStatus {
+        LfoPanelStatus(alert: snapshot().running ? nil : "stopped: press play in your host",
+                       detail: "preview · host 130.00 bpm · no midi out")
+    }
 }
 
 /// The preview window's content: the plug-in's panel on the stand-alone engine.
@@ -65,7 +68,7 @@ struct PanelPreviewView: View {
     }
 }
 
-/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8]`: render the panel off screen, with the
+/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped]`: render the panel off screen, with the
 /// engine 5⅓ LFO beats in, write a PNG and quit. For reviewing the layout without a host. The app
 /// is sandboxed, so the PNG usually lands in its container's tmp folder; the path is printed.
 enum PanelSnapshot {
@@ -81,7 +84,8 @@ enum PanelSnapshot {
         }
 
         let source = LfoPreviewSource(running: false)
-        source.advance(hostBeats: 8)        // 8 host beats × 2/3 = 5⅓ LFO beats
+        // 8 host beats × 2/3 = 5⅓ LFO beats; `--stopped` leaves the host stopped instead.
+        if !args.contains("--stopped") { source.advance(hostBeats: 8) }
         let model = LfoPanelModel()
         model.source = source
         if let k = args.firstIndex(of: "--slot"), k + 1 < args.count, let n = Int(args[k + 1]),
