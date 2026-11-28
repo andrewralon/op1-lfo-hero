@@ -217,6 +217,33 @@ final class LfoRenderCoreTests: XCTestCase {
         XCTAssertEqual(count, 0)
     }
 
+    /// The panel's snapshot: where the LFO clock is, its tempo, and what each slot last sent.
+    func testDisplaySnapshotFollowsTheHost() {
+        var core = LfoRenderCore()
+        var beat = 0.0
+        for i in 0..<100 {
+            core.render(sampleTime: Int64(i * 512), timing: timing(beat), events: nil)
+            beat += 512.0 / 48_000 * 130 / 60
+        }
+        let snap = core.displaySnapshot()
+        XCTAssertTrue(snap.running)
+        XCTAssertEqual(snap.lfoBpm, 130 * 2 / 3, accuracy: 1e-9)
+        XCTAssertEqual(snap.lfoBeat, beat * 2 / 3, accuracy: 1e-6)   // end of the last buffer
+        XCTAssertEqual(snap.levels.count, LfoKernel.capacity)
+        for i in 0..<3 { XCTAssert((0...1).contains(snap.levels[i]), "slot \(i + 1): \(snap.levels[i])") }
+        for i in 3..<LfoKernel.capacity { XCTAssertEqual(snap.levels[i], -1, "slot \(i + 1) is off") }
+        // Slot 1 is 85±15: its last value is in the top of the range.
+        XCTAssertGreaterThan(snap.levels[0], 0.69)
+    }
+
+    func testDisplaySnapshotStopsWithTheHost() {
+        var core = LfoRenderCore()
+        core.render(sampleTime: 0, timing: timing(0), events: nil)
+        XCTAssertTrue(core.displaySnapshot().running)
+        core.render(sampleTime: 512, timing: timing(0, playing: false), events: nil)
+        XCTAssertFalse(core.displaySnapshot().running, "silent when stopped: no playhead")
+    }
+
     /// Every value a menu parameter can take has a label, so Logic's Controls view never shows
     /// a raw number.
     func testEveryMenuValueHasALabel() {

@@ -9,29 +9,46 @@
 /* Begin PBXBuildFile section */
 		0D3250EC7F112B2D46D69B8E /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 35082A8CD1BEF4B2260B20C6 /* Cocoa.framework */; };
 		17704C8EC2C1196AAA9A3E90 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7BD2FDE4BC80060AA2D /* Models.swift */; };
+		1A024F1693FDAC5E829CE5EE /* WaveformView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C62FDE4BC80060AA2D /* WaveformView.swift */; };
 		2708CB4AAA4240CF5CD91D15 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FF5216364C315995A258497E /* Foundation.framework */; };
 		28FB7BA1441E876A0D50AE73 /* LfoKernelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 063CEC5E067BB6AB2F0F800F /* LfoKernelTests.swift */; };
+		358617CBCB332AB93D768F96 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C22FDE4BC80060AA2D /* Theme.swift */; };
+		3A1A735E205817CF5BAA79D1 /* LfoChipText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37FB6FCB56A74E09123C5E4E /* LfoChipText.swift */; };
 		4795F3EA185146A3B08825F25A220B31 /* AppPreviewUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3009F425A432421994D6531CF8F18855 /* AppPreviewUITests.swift */; };
 		4B2D1C66F4F73C31243ED771 /* HelpSettingsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D77FD5F83C1FFBBF5C597385 /* HelpSettingsUITests.swift */; };
 		4B852970008EB3DB13CDBFE8 /* LfoKernel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC80E7E6D3E62D1A18375A1 /* LfoKernel.swift */; };
 		508C4D7AEBB88C50D2B09F17 /* DeviceProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100102FF0000000000010 /* DeviceProfile.swift */; };
+		56958DADC93D9E8541EC5B16 /* WaveformView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C62FDE4BC80060AA2D /* WaveformView.swift */; };
 		5BCB5EDA6EA91520009718DC /* DeviceProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100122FF0000000000012 /* DeviceProfiles.swift */; };
 		5EB9D1CC7EB78663CE8F6E53 /* OP1LFOHeroAudioUnit.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74B6A82E675926D2D5D4B64 /* OP1LFOHeroAudioUnit.swift */; };
+		60CBCBBB0B3238E9728C8F13 /* LfoKernel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC80E7E6D3E62D1A18375A1 /* LfoKernel.swift */; };
 		61234ABDA114EAD7BC0BA3F0 /* DeviceProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100102FF0000000000010 /* DeviceProfile.swift */; };
 		67252CA45BCB54A2BEFD40CC /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 35082A8CD1BEF4B2260B20C6 /* Cocoa.framework */; };
 		71BEA300AD3743FA9B870E02 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D11E2853B035905A9EAF4CE6 /* Foundation.framework */; };
+		749C3ED44CB52AFDEE34972E /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C22FDE4BC80060AA2D /* Theme.swift */; };
 		7A3BD06E3DEFD141B4F43B32 /* LfoParamNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A5390D540617521A26355D2 /* LfoParamNames.swift */; };
+		800947609900AED6B5332066 /* LfoParamNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A5390D540617521A26355D2 /* LfoParamNames.swift */; };
+		81C58A0EA9B15E0700107666 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C22FDE4BC80060AA2D /* Theme.swift */; };
+		8593E8B06B9C1D66E158855B /* LfoChipText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37FB6FCB56A74E09123C5E4E /* LfoChipText.swift */; };
 		918AEFF383BDD50279696819 /* LfoRenderCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4F7C189ABEFF0333CC7FD23 /* LfoRenderCoreTests.swift */; };
+		9E608FEA8D0D7416E8D2243F /* DeviceProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100102FF0000000000010 /* DeviceProfile.swift */; };
+		A02FF0C02F912AA8F8D1F839 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7BD2FDE4BC80060AA2D /* Models.swift */; };
 		A063E87F7396B001E499C7AB /* AudioUnitViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4340FE45C6E444F836B11B0 /* AudioUnitViewController.swift */; };
+		B5B69A27C60966F4CD7C9469 /* DeviceProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100122FF0000000000012 /* DeviceProfiles.swift */; };
 		BE2634B88A866BC86D3072C1 /* AudioUnitViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4340FE45C6E444F836B11B0 /* AudioUnitViewController.swift */; };
+		BEA212851109CFC595B0543C /* LfoPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20555336D01B644258646802 /* LfoPanelView.swift */; };
 		C2A8FA4E52776B8A3458A702 /* LfoParamNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A5390D540617521A26355D2 /* LfoParamNames.swift */; };
 		CB702C2BCF38D9ECF9C48486 /* SplashScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17E24B5EECD649B0D8B5B840 /* SplashScreenView.swift */; };
+		CEED9649AD36414120460EB7 /* WaveformView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C62FDE4BC80060AA2D /* WaveformView.swift */; };
 		D32AD7234348DDA896FBC1A9 /* LfoKernel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC80E7E6D3E62D1A18375A1 /* LfoKernel.swift */; };
 		D82A189B1262BF7AE4302943 /* DeviceProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100122FF0000000000012 /* DeviceProfiles.swift */; };
+		D98358E230D6578FD62D741A /* LfoPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20555336D01B644258646802 /* LfoPanelView.swift */; };
 		E067955965FDABB8A44EBAC9 /* LfoParamNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A5390D540617521A26355D2 /* LfoParamNames.swift */; };
 		E24995EB5509BC51119B0924 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7BD2FDE4BC80060AA2D /* Models.swift */; };
 		E95349BCEFAABAD2EA30E421 /* OP1LFOHeroMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1914F56266B52BA80FFAA776 /* OP1LFOHeroMacApp.swift */; };
 		EB1B5BA764A2E69A86D226B3 /* OP1LFOHeroMacAU.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 707DD3EEEEE6FB9071C48A30 /* OP1LFOHeroMacAU.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		EB82A88D32D58D0270FD22BA /* LfoPanelPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15DD8B7AD1E626B552C8F75 /* LfoPanelPreview.swift */; };
+		F17B143E4F39736602494FF4 /* LfoChipText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37FB6FCB56A74E09123C5E4E /* LfoChipText.swift */; };
 		F303F7CA2FDE4BC80060AA2D /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C22FDE4BC80060AA2D /* Theme.swift */; };
 		F303F7CB2FDE4BC80060AA2D /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7BF2FDE4BC80060AA2D /* ContentView.swift */; };
 		F303F7CC2FDE4BC80060AA2D /* TransportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C42FDE4BC80060AA2D /* TransportView.swift */; };
@@ -69,7 +86,9 @@
 		F3D100352FF0000000000035 /* TourControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100342FF0000000000034 /* TourControllerTests.swift */; };
 		F3D100372FF0000000000037 /* TourUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100362FF0000000000036 /* TourUITests.swift */; };
 		F423488548ECADAC58895ACE /* OP1LFOHeroAU.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 70E90587108E18C00AFEA955 /* OP1LFOHeroAU.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F5CDCF862B31DFD3E6D04E89 /* LfoPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20555336D01B644258646802 /* LfoPanelView.swift */; };
 		F618184F5221FF7FD40DCFFB /* LfoKernel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC80E7E6D3E62D1A18375A1 /* LfoKernel.swift */; };
+		FA8DEA25FCE13277D51BF73A /* LfoChipText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37FB6FCB56A74E09123C5E4E /* LfoChipText.swift */; };
 		FB4A680CF33AB373016AFFF3 /* OP1LFOHeroAudioUnit.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74B6A82E675926D2D5D4B64 /* OP1LFOHeroAudioUnit.swift */; };
 /* End PBXBuildFile section */
 
@@ -134,8 +153,10 @@
 		0A5390D540617521A26355D2 /* LfoParamNames.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LfoParamNames.swift; sourceTree = "<group>"; };
 		17E24B5EECD649B0D8B5B840 /* SplashScreenView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SplashScreenView.swift; sourceTree = "<group>"; };
 		1914F56266B52BA80FFAA776 /* OP1LFOHeroMacApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OP1LFOHeroMacApp.swift; sourceTree = "<group>"; };
+		20555336D01B644258646802 /* LfoPanelView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LfoPanelView.swift; sourceTree = "<group>"; };
 		3009F425A432421994D6531CF8F18855 /* AppPreviewUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppPreviewUITests.swift; path = UITests/AppPreviewUITests.swift; sourceTree = "<group>"; };
 		35082A8CD1BEF4B2260B20C6 /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
+		37FB6FCB56A74E09123C5E4E /* LfoChipText.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LfoChipText.swift; sourceTree = "<group>"; };
 		5CA838555BB7154C5B41E105 /* OP1LFOHeroAU-macOS.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = "OP1LFOHeroAU-macOS.entitlements"; sourceTree = "<group>"; };
 		707DD3EEEEE6FB9071C48A30 /* OP1LFOHeroMacAU.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OP1LFOHeroMacAU.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		70E90587108E18C00AFEA955 /* OP1LFOHeroAU.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OP1LFOHeroAU.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -149,6 +170,7 @@
 		D11E2853B035905A9EAF4CE6 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		D77FD5F83C1FFBBF5C597385 /* HelpSettingsUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HelpSettingsUITests.swift; path = UITests/HelpSettingsUITests.swift; sourceTree = "<group>"; };
 		DEEE6C089F9224C382EC7297 /* OP1LFOHeroMac.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = OP1LFOHeroMac.entitlements; sourceTree = "<group>"; };
+		F15DD8B7AD1E626B552C8F75 /* LfoPanelPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LfoPanelPreview.swift; sourceTree = "<group>"; };
 		F303F79E2FDE4A770060AA2D /* op1-lfo-hero.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "op1-lfo-hero.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		F303F7B82FDE4BC80060AA2D /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		F303F7B92FDE4BC80060AA2D /* AutomationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationEngine.swift; sourceTree = "<group>"; };
@@ -260,6 +282,7 @@
 			children = (
 				1914F56266B52BA80FFAA776 /* OP1LFOHeroMacApp.swift */,
 				DEEE6C089F9224C382EC7297 /* OP1LFOHeroMac.entitlements */,
+				F15DD8B7AD1E626B552C8F75 /* LfoPanelPreview.swift */,
 			);
 			name = MacApp;
 			path = MacApp;
@@ -289,6 +312,7 @@
 				A4340FE45C6E444F836B11B0 /* AudioUnitViewController.swift */,
 				8A3EE59E073323A4290B542D /* Info.plist */,
 				5CA838555BB7154C5B41E105 /* OP1LFOHeroAU-macOS.entitlements */,
+				20555336D01B644258646802 /* LfoPanelView.swift */,
 			);
 			name = AUExtension;
 			path = AUExtension;
@@ -357,6 +381,7 @@
 				F303F7C52FDE4BC80060AA2D /* VolumeFaderView.swift */,
 				F303F7C62FDE4BC80060AA2D /* WaveformView.swift */,
 				17E24B5EECD649B0D8B5B840 /* SplashScreenView.swift */,
+				37FB6FCB56A74E09123C5E4E /* LfoChipText.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -606,6 +631,10 @@
 				5BCB5EDA6EA91520009718DC /* DeviceProfiles.swift in Sources */,
 				4B852970008EB3DB13CDBFE8 /* LfoKernel.swift in Sources */,
 				C2A8FA4E52776B8A3458A702 /* LfoParamNames.swift in Sources */,
+				358617CBCB332AB93D768F96 /* Theme.swift in Sources */,
+				1A024F1693FDAC5E829CE5EE /* WaveformView.swift in Sources */,
+				FA8DEA25FCE13277D51BF73A /* LfoChipText.swift in Sources */,
+				D98358E230D6578FD62D741A /* LfoPanelView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -614,6 +643,16 @@
 			buildActionMask = 2147483647;
 			files = (
 				E95349BCEFAABAD2EA30E421 /* OP1LFOHeroMacApp.swift in Sources */,
+				749C3ED44CB52AFDEE34972E /* Theme.swift in Sources */,
+				56958DADC93D9E8541EC5B16 /* WaveformView.swift in Sources */,
+				F17B143E4F39736602494FF4 /* LfoChipText.swift in Sources */,
+				BEA212851109CFC595B0543C /* LfoPanelView.swift in Sources */,
+				60CBCBBB0B3238E9728C8F13 /* LfoKernel.swift in Sources */,
+				800947609900AED6B5332066 /* LfoParamNames.swift in Sources */,
+				A02FF0C02F912AA8F8D1F839 /* Models.swift in Sources */,
+				9E608FEA8D0D7416E8D2243F /* DeviceProfile.swift in Sources */,
+				B5B69A27C60966F4CD7C9469 /* DeviceProfiles.swift in Sources */,
+				EB82A88D32D58D0270FD22BA /* LfoPanelPreview.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -641,6 +680,10 @@
 				D82A189B1262BF7AE4302943 /* DeviceProfiles.swift in Sources */,
 				F618184F5221FF7FD40DCFFB /* LfoKernel.swift in Sources */,
 				7A3BD06E3DEFD141B4F43B32 /* LfoParamNames.swift in Sources */,
+				81C58A0EA9B15E0700107666 /* Theme.swift in Sources */,
+				CEED9649AD36414120460EB7 /* WaveformView.swift in Sources */,
+				8593E8B06B9C1D66E158855B /* LfoChipText.swift in Sources */,
+				F5CDCF862B31DFD3E6D04E89 /* LfoPanelView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -673,6 +716,7 @@
 				F3D100212FF0000000000021 /* KeychainStore.swift in Sources */,
 				D32AD7234348DDA896FBC1A9 /* LfoKernel.swift in Sources */,
 				E067955965FDABB8A44EBAC9 /* LfoParamNames.swift in Sources */,
+				3A1A735E205817CF5BAA79D1 /* LfoChipText.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -343,6 +343,11 @@ struct LfoKernel: ~Copyable {
     /// Mixed into every random slot's seed; saved with the plug-in state so a bounce repeats.
     var randomSeed: UInt64 = 0x6F70_316C_666F_6821
 
+    /// For the plug-in panel: the LFO clock's position (in LFO beats) at the end of the last
+    /// buffer, and whether it is moving (host playing, or free-running while stopped).
+    private(set) var displayBeat = 0.0
+    private(set) var displayRunning = false
+
     init() {
         slots = .allocate(capacity: Self.capacity)
         slots.initialize(repeating: LfoSlot(), count: Self.capacity)
@@ -358,6 +363,13 @@ struct LfoKernel: ~Copyable {
     }
 
     func slot(_ i: Int) -> LfoSlot { slots[i] }
+
+    /// The last value slot `i` sent, in native units, or −1 if it has sent nothing since the
+    /// last resend.
+    func lastSent(_ i: Int) -> Double {
+        if let v = state[i].lastSent { return v }   // not `??`: an autoclosure, which `@_noLocks` rejects
+        return -1
+    }
 
     private func seed(for slot: Int) -> UInt64 {
         let s = randomSeed ^ (0x9E37_79B9_7F4A_7C15 &* UInt64(slot + 1))
@@ -519,6 +531,8 @@ struct LfoKernel: ~Copyable {
             expectedBeat = t.beat + Double(t.frames) / t.sampleRate * t.tempo / 60
             start = t.beat * (bpm / t.tempo)
             freeLfoBeat = start + lfoBeatsInBuffer
+            displayBeat = freeLfoBeat
+            displayRunning = true
         } else {
             if wasPlaying {
                 wasPlaying = false
@@ -527,9 +541,11 @@ struct LfoKernel: ~Copyable {
                 resendAll()
                 includeStart = true
             }
+            displayRunning = clock.whenStopped == .freeRun
             guard clock.whenStopped == .freeRun else { return }
             start = freeLfoBeat
             freeLfoBeat += lfoBeatsInBuffer
+            displayBeat = freeLfoBeat
         }
 
         let a = start * Double(kPPQN)
@@ -844,6 +860,15 @@ struct LfoOutEvent: Equatable {
 /// Threads: `render` is the render thread's; `set(_:_:)` and `value(_:)` may be called from any
 /// other thread. Off-thread edits go through a small lock-protected mailbox that `render` only
 /// ever *tries* to take — it never waits; a busy mailbox is drained on the next buffer.
+/// The panel's view of the engine (see `LfoRenderCore.displaySnapshot`).
+struct LfoDisplaySnapshot: Equatable {
+    var lfoBeat: Double
+    var lfoBpm: Double
+    var running: Bool
+    /// Per slot: the last value sent, 0…1 of the parameter's range, or −1 for none.
+    var levels: [Double]
+}
+
 struct LfoRenderCore: ~Copyable {
     var kernel = LfoKernel()
     let table = LfoParamTable()
@@ -867,6 +892,10 @@ struct LfoRenderCore: ~Copyable {
     private let mailboxAny: UnsafeMutablePointer<Bool>
     private let kernelEvents: UnsafeMutablePointer<LfoKernelEvent>
     let out: UnsafeMutablePointer<LfoOutEvent>
+    /// Written at the end of every render for the plug-in panel; read with `displaySnapshot()`.
+    /// Layout: [0] LFO beat, [1] LFO bpm, [2] running (0/1), [3 + slot] last value as 0…1 or −1.
+    private let display: UnsafeMutablePointer<Double>
+    private static let displayCount = 3 + LfoKernel.capacity
 
     init() {
         let n = LfoParamAddress.count
@@ -882,12 +911,14 @@ struct LfoRenderCore: ~Copyable {
         mailboxAny = .allocate(capacity: 1); mailboxAny.initialize(to: false)
         kernelEvents = .allocate(capacity: Self.kernelCapacity)
         out = .allocate(capacity: Self.outCapacity)
+        display = .allocate(capacity: Self.displayCount)
+        display.initialize(repeating: 0, count: Self.displayCount)
     }
 
     deinit {
         raw.deallocate(); mirror.deallocate(); mailbox.deallocate(); mailboxFlags.deallocate()
         dirty.deallocate(); mailboxLock.deallocate(); mailboxAny.deallocate()
-        kernelEvents.deallocate(); out.deallocate()
+        kernelEvents.deallocate(); out.deallocate(); display.deallocate()
     }
 
     // MARK: Any thread
@@ -908,6 +939,15 @@ struct LfoRenderCore: ~Copyable {
     /// which is atomic on every Apple CPU; at worst it is one buffer old.
     func value(_ address: UInt64) -> Float {
         Int(address) < LfoParamAddress.count ? mirror[Int(address)] : 0
+    }
+
+    /// What the panel draws: the LFO clock and each slot's last output. Racy reads of aligned
+    /// Doubles (atomic on every Apple CPU) written once per buffer; at worst one buffer old.
+    func displaySnapshot() -> LfoDisplaySnapshot {
+        var levels = [Double](repeating: -1, count: LfoKernel.capacity)
+        for i in 0..<LfoKernel.capacity { levels[i] = display[3 + i] }
+        return LfoDisplaySnapshot(lfoBeat: display[0], lfoBpm: display[1], running: display[2] > 0.5,
+                                  levels: levels)
     }
 
     // MARK: Render thread
@@ -945,6 +985,7 @@ struct LfoRenderCore: ~Copyable {
         var sink = LfoEventSink(base: kernelEvents, capacity: Self.kernelCapacity)
         kernel.render(timing, into: &sink)
         dropped += sink.dropped
+        publishDisplay(tempo: timing.tempo)
 
         // Merge incoming MIDI (pass-through) with the kernel's events, both already in order.
         var k = 0
@@ -976,6 +1017,20 @@ struct LfoRenderCore: ~Copyable {
         let immediate = Int64(bitPattern: 0xFFFF_FFFF_0000_0000)   // AUEventSampleTimeImmediate
         if t >= immediate && t < immediate + 0x1_0000_0000 { return bufferStart + (t - immediate) }
         return t
+    }
+
+    @inline(__always)
+    private func publishDisplay(tempo: Double) {
+        display[0] = kernel.displayBeat
+        display[1] = kernel.lfoBpm(hostTempo: tempo)
+        display[2] = kernel.displayRunning ? 1 : 0
+        var i = 0
+        while i < LfoKernel.capacity {
+            let v = kernel.lastSent(i)
+            let top = kernel.slot(i).valueMax
+            display[3 + i] = v < 0 || top <= 0 ? -1 : v / top
+            i += 1
+        }
     }
 
     @inline(__always)

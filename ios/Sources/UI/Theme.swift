@@ -72,6 +72,7 @@ struct DarkButton: ButtonStyle {
     }
 }
 
+#if os(iOS)   // size classes are iOS-only; the macOS plug-in (which shares this file) has no use for it
 /// Light capsule used for the settings / help action buttons ("start tutorial", "reset to
 /// defaults"). One style so the same button looks the same wherever it appears.
 struct CapsuleButtonStyle: ButtonStyle {
@@ -91,6 +92,7 @@ struct CapsuleButtonStyle: ButtonStyle {
             .clipShape(Capsule())
     }
 }
+#endif
 
 // Section divider with uppercase label (matches desktop panel separators)
 struct SectionDivider: View {

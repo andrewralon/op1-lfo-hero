@@ -270,3 +270,24 @@ enum LfoParameterTree {
         return tree
     }
 }
+
+// MARK: - The panel's source
+
+extension OP1LFOHeroAudioUnit: LfoPanelSource {
+    func value(_ address: UInt64) -> Float { core.pointee.value(address) }
+
+    /// Through the parameter tree, so the host hears about it (automation, undo, its own views).
+    func set(_ address: UInt64, _ value: Float, _ event: AUParameterAutomationEventType) {
+        tree.parameter(withAddress: address)?.setValue(value, originator: nil, atHostTime: 0, eventType: event)
+    }
+
+    func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
+
+    var statusLine: String {
+        let h = host
+        if h.renders == 0 { return "waiting for the host" }
+        let transport = !h.hasTransport ? "no transport" : (h.playing ? "playing" : "stopped")
+        return "host \(transport) · \(String(format: "%.2f", h.lastTempo)) bpm · midi out "
+            + (h.hasMidiOut ? "connected" : "none") + " · sent \(h.sent)"
+    }
+}

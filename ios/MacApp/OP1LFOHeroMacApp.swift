@@ -4,15 +4,28 @@ import SwiftUI
 /// system; after that it is only a page of instructions. All of the work happens in Logic.
 @main
 struct OP1LFOHeroMacApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
     var body: some Scene {
         WindowGroup("op1 lfo hero") {
             InstructionsView()
         }
         .windowResizability(.contentSize)
+
+        Window("op1 lfo hero panel preview", id: "panel") {
+            PanelPreviewView()
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { PanelSnapshot.runIfRequested() }
     }
 }
 
 private struct InstructionsView: View {
+    @Environment(\.openWindow) private var openWindow
     // Checked against Logic Pro 13 on 2026-11-27: Apple's guide ("Use MIDI plug-ins", "External
     // Instrument") for the slot names and menu paths, and a real session for the rest (the
     // restart, the Stereo submenu, the "OP-1" port name, Controls in the View menu). The traps:
@@ -26,7 +39,7 @@ private struct InstructionsView: View {
         "click the instrument slot — the coloured box named after the instrument, such as \"e-piano\"; the mixer labels that row input. not the white setting box at the top. choose utility → external instrument → stereo.",
         "in the external instrument window, set midi destination to your device (the op-1 is listed as \"op-1\") and midi channel to all.",
         "on the same channel strip, click the midi fx slot — the space between the eq and the instrument slot — and choose audio units → andrew ralon → op1 lfo hero.",
-        "press play. to see every setting, open the view menu in the plug-in window's header (it shows the zoom, such as 138%) and choose controls.",
+        "press play. the plug-in window shows the lfos: click a row to edit it, click its dot to turn it on or off. logic's own list of every setting is in the view menu of the plug-in window's header (it shows the zoom, such as 138%) → controls.",
     ]
 
     var body: some View {
@@ -40,6 +53,11 @@ private struct InstructionsView: View {
                 Text("\(i + 1). \(step)")
             }
             Text("if it is not listed: logic pro → settings → plug-in manager → reset & rescan selection.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Divider()
+            Button("preview the plug-in's panel") { openWindow(id: "panel") }
+            Text("the preview runs the real lfo engine at 130 bpm, but sends no midi.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

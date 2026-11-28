@@ -1107,15 +1107,10 @@ private struct ActiveLfoChip: View {
     @Environment(\.metrics) private var m
 
     private func chipLabel() -> Text {
-        let t = lfo.track == 0 ? "m" : "\(lfo.track)"
         let dCenter = isTempo ? Int(lfo.centerValue.rounded()) : Int(nativeToUI(lfo.centerValue, valueMax: valueMax))
         let dDepth  = isTempo ? Int(lfo.depth.rounded())       : Int(nativeToUI(lfo.depth, valueMax: valueMax))
-        var result = Text(t)
-        if lfo.inverted { result = result + Text(Image(systemName: "arrow.up.arrow.down")) }
-        result = result + Text("·\(paramShort)·\(lfo.wave.shortName)")
-        result = result + Text("·\(lfo.rateLabel)·\(dCenter)±\(dDepth)·")
-        result = result + Text(Image(systemName: lfo.loop ? "repeat" : "arrow.right.to.line"))
-        return result
+        return LfoChipText.make(track: lfo.track, inverted: lfo.inverted, param: paramShort, wave: lfo.wave,
+                                rate: lfo.rateLabel, center: dCenter, depth: dDepth, loop: lfo.loop)
     }
 
     var body: some View {

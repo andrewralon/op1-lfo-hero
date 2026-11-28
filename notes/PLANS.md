@@ -278,15 +278,32 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
 
 ### Phase 5: real UI (🤖 build, 🙋 review)
 
-- [ ] 5.1 🤖 Extract the chip view and the `WaveformView` drawing into views that take plain
+- [x] 5.1 🤖 Extract the chip view and the `WaveformView` drawing into views that take plain
       values (no `AppState`), used by the app **and** the plug-in. The app's UITests must stay
       green.
-- [ ] 5.2 🤖 The plug-in panel: 8 slot rows (chip-style summary, tap to edit), a live waveform
+      ✅ `lfoCurvePoints` + `strokeStriped` (WaveformView.swift) and `LfoChipText` (the chip's text)
+      are shared; `Theme.swift` compiles on macOS (`CapsuleButtonStyle` is iOS-only). The app's chip
+      view stays where it is and builds its text with `LfoChipText`, so the app looks the same.
+- [x] 5.2 🤖 The plug-in panel: 8 slot rows (chip-style summary, tap to edit), a live waveform
       with a playhead (the kernel publishes phases through a lock-free atomic snapshot, read at
       30 Hz), the global clock controls. `LayoutMetrics` derived from the plug-in view's own size,
       following the CLAUDE.md rules (no hardcoded points, lowercase text).
-- [ ] 5.3 🤖 Screenshots of the plug-in hosted in a test host app, at iPad and Mac sizes →
+      ✅ `AUExtension/LfoPanelView.swift`. Header: device, lfo clock, ratio or fixed bpm, live lfo bpm.
+      Waveform: every enabled LFO as the values it sends (0-99), 8 LFO beats, playhead, a dot and
+      number per LFO; one-shots dashed. Rows: the dot toggles on/off, click selects. Editor: track
+      buttons, param / wave / rate (with "8 beats" / "2.31 s") / mode menus, centre and depth
+      sliders, invert. Footer: when stopped, on stop, host status. Every edit goes through the
+      parameter tree with touch/value/release, so Logic's Touch/Latch can record it. The snapshot
+      is a plain `Double` buffer the render core writes once per buffer (`displaySnapshot()`);
+      aligned 64-bit stores are atomic on Apple CPUs, so no lock and no `Synchronization` (which
+      needs macOS 15). `PanelMetrics` is the plug-in's `LayoutMetrics`.
+- [x] 5.3 🤖 Screenshots of the plug-in hosted in a test host app, at iPad and Mac sizes →
       `/tmp/claude-ss/`.
+      ✅ The Mac app is the test host: "preview the plug-in's panel" opens the panel on the real
+      engine clocked at 130 bpm (no MIDI), and `"op1 lfo hero" --panel-snapshot <name>.png
+      [--size WxH]` writes a PNG into the app's sandbox tmp
+      (`~/Library/Containers/com.andrewralon.op1-lfo-hero.mac/Data/tmp/`) and quits. Checked at
+      600×380, 780×460 (default) and 1100×650. iPad: not yet (needs an iOS host; see 2.7/3.3).
 - [ ] 5.4 🙋 Review the screenshots and a hands-on session in Logic.
 
 ### Phase 6: native macOS — **promoted to primary (D5), done before phase 3** (🤖)
