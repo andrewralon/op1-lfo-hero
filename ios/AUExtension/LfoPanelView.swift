@@ -95,11 +95,22 @@ final class LfoPanelModel: ObservableObject {
         }
     }
 
-    /// The rate as the panel shows it: whole bars when following the project ("2 bars", or
-    /// "2bar" in a chip), else the app's label ("2", "f3").
+    /// The rate as the panel shows it. Following the project, the menu adds what each rate
+    /// means, "2 (2 bars)" or "f3 (2.31 s)", and a chip reads "2bar". Otherwise the app's label
+    /// ("2", "f3"), with the meaning beside the menu.
     func rateLabel(_ rateIndex: Int, wave: LfoWave, short: Bool) -> String {
-        if followsProject, let bars = Self.barsLabel(rateIndex, wave: wave, short: short) { return bars }
-        return rateChipLabel(for: rateIndex)
+        let app = rateChipLabel(for: rateIndex)
+        guard followsProject else { return app }
+        if let bars = Self.barsLabel(rateIndex, wave: wave, short: short) { return short ? bars : "\(app) (\(bars))" }
+        if !short, let secs = Self.secondsLabel(rateIndex, wave: wave) { return "\(app) (\(secs))" }
+        return app
+    }
+
+    /// A free rate's cycle length: "850 ms", "2.31 s".
+    nonisolated static func secondsLabel(_ rateIndex: Int, wave: LfoWave) -> String? {
+        guard let secs = FREE_RATE_SECONDS[rateIndex] else { return nil }
+        let s = secs * wave.cycleMultiplier
+        return s < 1 ? String(format: "%.0f ms", s * 1000) : String(format: "%.2f s", s)
     }
 
     /// Synced rates in bars, with four LFO beats to a bar (what "follow project" does).
@@ -188,11 +199,7 @@ struct LfoSlotSummary {
             if beats >= 1 { return "\(Int(beats)) beat\(beats == 1 ? "" : "s")" }
             return "1/\(Int((1 / beats).rounded())) beat"
         }
-        if let secs = FREE_RATE_SECONDS[rateIndex] {
-            let s = secs * wave.cycleMultiplier
-            return s < 1 ? String(format: "%.0f ms", s * 1000) : String(format: "%.2f s", s)
-        }
-        return ""
+        return LfoPanelModel.secondsLabel(rateIndex, wave: wave) ?? ""
     }
 }
 
@@ -549,13 +556,14 @@ private struct SlotEditor: View {
         let s = model.slot(model.selected)
         VStack(alignment: .leading, spacing: m.gap * 0.8) {
             HStack(spacing: m.gap) {
+                // As wide as "off" either way, so the title does not move when it toggles.
+                ToggleChip(title: s.on ? "on" : "off", isOn: s.on, template: "off") {
+                    model.choose(model.slotAddress(F.on), s.on ? 0 : 1)
+                }
                 Text("lfo \(model.selected + 1)")
                     .font(.system(size: m.title, weight: .semibold))
                     .foregroundStyle(trackColor(s.track))
                 Spacer()
-                ToggleChip(title: s.on ? "on" : "off", isOn: s.on) {
-                    model.choose(model.slotAddress(F.on), s.on ? 0 : 1)
-                }
             }
             // Two columns of label + control, then spare width; sliders and the track buttons span all.
             Grid(alignment: .leading, horizontalSpacing: m.gap, verticalSpacing: m.gap * 0.8) {
@@ -588,22 +596,25 @@ private struct SlotEditor: View {
                 }
                 GridRow {
                     label("rate")
+                    let rates = (1...25).map { model.rateLabel($0, wave: s.wave, short: false) }
                     HStack(spacing: m.gap) {
-                        MenuField(options: (1...25).map { model.rateLabel($0, wave: s.wave, short: false) },
-                                  selection: s.rateIndex - 1) {
+                        // Following the project each option says what it means, and the menu
+                        // keeps the width of its widest option, so the mode column stays put.
+                        MenuField(options: rates, selection: s.rateIndex - 1,
+                                  template: model.followsProject ? rates.max { $0.count < $1.count } : nil) {
                             model.choose(model.slotAddress(F.rate), $0)
                         }
-                        // A fixed width, so the mode column does not move as the rate changes.
-                        // Polled: the host's bar length can change without any parameter moving.
-                        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                            // Following the project, a synced rate already reads in bars.
-                            let barsInMenu = model.followsProject && RATE_TICKS[s.rateIndex] != nil
-                            Text(barsInMenu ? "" : s.rateMeaning(barBeats: model.source?.snapshot().barBeats ?? 0))
-                                .font(.system(size: m.small, design: .monospaced))
-                                .foregroundStyle(C.dim)
-                                .lineLimit(1)
+                        if !model.followsProject {
+                            // A fixed width, so the mode column does not move as the rate changes.
+                            // Polled: the host's bar length can change without any parameter moving.
+                            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                                Text(s.rateMeaning(barBeats: model.source?.snapshot().barBeats ?? 0))
+                                    .font(.system(size: m.small, design: .monospaced))
+                                    .foregroundStyle(C.dim)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: m.meaningW, alignment: .leading)
                         }
-                        .frame(width: m.meaningW, alignment: .leading)
                     }
                     label("mode")
                     MenuField(options: LfoParamNames.modes, selection: s.mode) {
@@ -696,6 +707,8 @@ private struct Labeled<Content: View>: View {
 private struct MenuField: View {
     let options: [String]
     let selection: Int
+    /// When set, the field is as wide as this text, whatever is selected (monospaced).
+    var template: String? = nil
     let onPick: (Int) -> Void
     @Environment(\.panelMetrics) private var m
 
@@ -710,8 +723,11 @@ private struct MenuField: View {
             }
         } label: {
             HStack(spacing: m.gap * 0.6) {
-                Text(options.indices.contains(selection) ? options[selection] : "—")
-                    .lineLimit(1)
+                ZStack(alignment: .leading) {
+                    if let template { Text(template).lineLimit(1).hidden() }
+                    Text(options.indices.contains(selection) ? options[selection] : "—")
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: m.small * 0.7))
                     .foregroundStyle(C.dim)
@@ -734,12 +750,17 @@ private struct MenuField: View {
 private struct ToggleChip: View {
     let title: String
     let isOn: Bool
+    /// When set, the chip is as wide as this text, whatever its title.
+    var template: String? = nil
     let action: () -> Void
     @Environment(\.panelMetrics) private var m
 
     var body: some View {
         Button(action: action) {
-            Text(title)
+            ZStack {
+                if let template { Text(template).hidden() }
+                Text(title)
+            }
                 .font(.system(size: m.font, design: .monospaced))
                 .foregroundStyle(isOn ? C.bg : C.text)
                 .padding(.horizontal, m.gap * 1.2)
