@@ -35,6 +35,13 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
     private let host = LfoHostBlocks()
     private var busArray: AUAudioUnitBusArray!
     private var tree: AUParameterTree!
+    private let presets: [AUAudioUnitPreset] = LfoFactoryPresets.all.enumerated().map { i, p in
+        let preset = AUAudioUnitPreset()
+        preset.number = i
+        preset.name = p.name
+        return preset
+    }
+    private var _currentPreset: AUAudioUnitPreset?
 
     public override init(componentDescription: AudioComponentDescription,
                          options: AudioComponentInstantiationOptions = []) throws {
@@ -48,6 +55,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
                                        busses: [try AUAudioUnitBus(format: format)])
         tree = LfoParameterTree.make(core: core)
         maximumFramesToRender = 4096
+        _currentPreset = presets.first   // the defaults are the "screenshot" preset
     }
 
     deinit {
@@ -154,6 +162,28 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         }
     }
 
+    // MARK: Presets
+
+    public override var factoryPresets: [AUAudioUnitPreset]? { presets }
+
+    /// Factory presets (number ≥ 0) are applied parameter by parameter; user presets (< 0) are
+    /// saved full states, which the base class stores and `presetState(for:)` returns.
+    public override var currentPreset: AUAudioUnitPreset? {
+        get { _currentPreset }
+        set {
+            guard let preset = newValue else { _currentPreset = nil; return }
+            if preset.number >= 0 {
+                for (address, value) in LfoFactoryPresets.values(preset.number) {
+                    tree.parameter(withAddress: address)?.value = value
+                }
+                _currentPreset = preset
+            } else if let state = try? presetState(for: preset) {
+                fullState = state
+                _currentPreset = preset
+            }
+        }
+    }
+
     // MARK: State
 
     /// The parameters by address, plus a schema version. Addresses are frozen (LfoParamAddress).
@@ -190,12 +220,6 @@ enum LfoParameterTree {
                                             max: AUValue(strings.count - 1), unit: .indexed, unitName: nil,
                                             flags: rw, valueStrings: strings, dependentParameters: nil)
         }
-        /// An indexed parameter whose labels come from the string callback (they depend on state).
-        func dynamicMenu(_ id: String, _ name: String, _ address: UInt64, _ lo: AUValue, _ hi: AUValue) -> AUParameter {
-            AUParameterTree.createParameter(withIdentifier: id, name: name, address: address, min: lo, max: hi,
-                                            unit: .indexed, unitName: nil, flags: rw, valueStrings: nil,
-                                            dependentParameters: nil)
-        }
         func number(_ id: String, _ name: String, _ address: UInt64, _ lo: AUValue, _ hi: AUValue,
                     _ unit: AudioUnitParameterUnit) -> AUParameter {
             AUParameterTree.createParameter(withIdentifier: id, name: name, address: address, min: lo, max: hi,
@@ -219,9 +243,11 @@ enum LfoParameterTree {
             nodes.append(AUParameterTree.createGroup(withIdentifier: "lfo\(n)", name: "lfo \(n)", children: [
                 menu("lfo\(n)On", "\(n) on", a(F.on), ["off", "on"]),
                 menu("lfo\(n)Track", "\(n) track", a(F.track), LfoParamNames.tracks),
-                dynamicMenu("lfo\(n)Param", "\(n) param", a(F.param), 0, AUValue(LfoParamTable.maxParams - 1)),
+                menu("lfo\(n)Param", "\(n) op1 param", a(F.param), LfoParamNames.params(device: 0)),
+                menu("lfo\(n)ParamTX6", "\(n) tx6 param", a(F.paramTX6), LfoParamNames.params(device: 1)),
+                menu("lfo\(n)ParamTP7", "\(n) tp7 param", a(F.paramTP7), LfoParamNames.params(device: 2)),
                 menu("lfo\(n)Wave", "\(n) wave", a(F.wave), LfoParamNames.waves),
-                dynamicMenu("lfo\(n)Rate", "\(n) rate", a(F.rate), 1, 25),
+                menu("lfo\(n)Rate", "\(n) rate", a(F.rate), LfoParamNames.rates),
                 number("lfo\(n)Center", "\(n) center", a(F.center), 0, 99, .generic),
                 number("lfo\(n)Depth", "\(n) depth", a(F.depth), 0, 99, .generic),
                 menu("lfo\(n)Invert", "\(n) invert", a(F.invert), ["off", "on"]),
@@ -237,17 +263,6 @@ enum LfoParameterTree {
         tree.implementorStringFromValueCallback = { p, valuePtr in
             let v = valuePtr?.pointee ?? p.value
             let i = Int(v.rounded())
-            if p.address >= LfoParamAddress.slotBase {
-                switch (p.address - LfoParamAddress.slotBase) % LfoParamAddress.slotStride {
-                case F.param:
-                    let device = Int(core.pointee.value(LfoParamAddress.device).rounded())
-                    return LfoParamNames.param(device: device, index: i)
-                case F.rate:
-                    return LfoParamNames.rate(i)
-                default:
-                    break
-                }
-            }
             if let strings = p.valueStrings, i >= 0, i < strings.count { return strings[i] }
             return p.unit == .BPM ? String(format: "%.2f", v) : String(i)
         }

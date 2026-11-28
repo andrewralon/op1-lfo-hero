@@ -71,6 +71,11 @@ final class LfoParamTableTests: XCTestCase {
         XCTAssertEqual(LfoParamAddress.slot(2, LfoParamAddress.Slot.depth), 146)
         XCTAssertEqual(LfoParamAddress.slot(7, LfoParamAddress.Slot.invert), 247)
         XCTAssertEqual(LfoParamTable.devices.map(\.id), ["op1", "tx6", "tp7"])
+        XCTAssertEqual(LfoParamAddress.slot(0, LfoParamAddress.Slot.paramTX6), 110)
+        XCTAssertEqual(LfoParamAddress.slot(0, LfoParamAddress.Slot.paramTP7), 111)
+        XCTAssertEqual(LfoParamAddress.Slot.param(forDevice: 0), LfoParamAddress.Slot.param)
+        XCTAssertEqual(LfoParamAddress.Slot.param(forDevice: 1), LfoParamAddress.Slot.paramTX6)
+        XCTAssertEqual(LfoParamAddress.Slot.param(forDevice: 2), LfoParamAddress.Slot.paramTP7)
     }
 }
 
@@ -181,7 +186,7 @@ final class LfoRenderCoreTests: XCTestCase {
         core.set(LfoParamAddress.device, 1)   // tx6
         let tx6 = DeviceProfile.tx6
         let j = tx6.params.firstIndex { LfoOutput.compile(spec: $0, track: 2, profile: tx6) != .none }!
-        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.param), Float(j))
+        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.paramTX6), Float(j))
         core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.track), 2)
         core.render(sampleTime: 0, timing: timing(0), events: nil)
         let want = LfoOutput.compile(spec: tx6.params[j], track: 2, profile: tx6)
@@ -209,5 +214,38 @@ final class LfoRenderCoreTests: XCTestCase {
             count += core.outCount
         }
         XCTAssertEqual(count, 0)
+    }
+
+    /// Every value a menu parameter can take has a label, so Logic's Controls view never shows
+    /// a raw number.
+    func testEveryMenuValueHasALabel() {
+        XCTAssertEqual(LfoParamNames.rates.count, 25)
+        XCTAssertEqual(LfoParamNames.rates.first, "8")
+        XCTAssertEqual(LfoParamNames.rates[6], "2")     // the default, rate index 7
+        XCTAssertEqual(LfoParamNames.rates.last, "f17")
+        for (d, profile) in LfoParamTable.devices.enumerated() {
+            XCTAssertEqual(LfoParamNames.params(device: d).count, profile.params.count)
+        }
+        XCTAssertEqual(LfoParamNames.params(device: 0)[Int(LfoParamDefaults.value(LfoParamAddress.slot(0, LfoParamAddress.Slot.param)))], "par 1")
+    }
+
+    /// Preset 0 is the factory state, and every preset's parameters exist and can be driven.
+    func testFactoryPresets() {
+        let first = LfoFactoryPresets.values(0)
+        for a in 0..<LfoParamAddress.count {
+            XCTAssertEqual(first[UInt64(a)], LfoParamDefaults.value(UInt64(a)), "address \(a)")
+        }
+        let op1 = DeviceProfile.op1Field
+        for preset in LfoFactoryPresets.all {
+            XCTAssertLessThanOrEqual(preset.slots.count, LfoKernel.capacity)
+            for slot in preset.slots {
+                let spec = op1.param(slot.param)
+                XCTAssertNotNil(spec, "\(preset.name): \(slot.param)")
+                if let spec {
+                    XCTAssertFalse(LfoOutput.compile(spec: spec, track: slot.track, profile: op1).isNone,
+                                   "\(preset.name): \(slot.param) on track \(slot.track)")
+                }
+            }
+        }
     }
 }

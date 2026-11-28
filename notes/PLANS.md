@@ -248,12 +248,21 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
 
 ### Phase 4: feature completeness (🤖, then a 🙋 check)
 
-- [ ] 4.1 🤖 Device switching: `param` strings follow the device; slots whose parameter does not
+- [x] 4.1 🤖 Device switching: `param` strings follow the device; slots whose parameter does not
       exist on the new device go dormant, not wrong.
+      ✅ Labels fixed for Logic's Controls view: `rate` is 0-based with fixed value strings (8…1, f1…f17), and
+      each slot has a param per device (`1 op1 param` @ +2, `1 tx6 param` @ +10, `1 tp7 param` @ +11), each with
+      fixed strings. The slot uses the one for `device`. A tree rebuild was rejected: no verified source for how
+      Logic handles a changed parameter tree. A slot whose track the device lacks goes dormant.
 - [ ] 4.2 🤖 One-shots: manual trigger and note-on trigger; `keepsFinalValue` (slope/hold) as in
       the app.
-- [ ] 4.3 🤖 State: `fullState` carries a schema version and the random seed; factory presets
+- [x] 4.3 🤖 State: `fullState` carries a schema version and the random seed; factory presets
       ("screenshot", "slow filter sweep", "tremolo 1-4", …); user presets enabled.
+      ✅ Factory presets "screenshot" (= the defaults), "tremolo, all tracks", "master fx drift"; preset order
+      frozen; user presets via the base class. auval: `HAS FACTORY PRESETS`, CurrentPreset warning gone.
+      **Gotcha:** run `auval` straight after a rebuild and the *previous* build's extension process may still
+      answer: every parameter read back 0 and validation failed once, then passed twice. Re-run before
+      believing an auval failure after a rebuild.
 - [ ] 4.4 🤖 Tests for each item above.
 - [ ] 4.5 🙋 Ten-minute check in Logic: save the project, reopen it, automate `slot 1 · depth`,
       switch the device.

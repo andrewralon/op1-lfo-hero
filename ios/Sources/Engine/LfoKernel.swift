@@ -530,13 +530,25 @@ enum LfoParamAddress {
     enum Slot {
         static let on: UInt64       = 0
         static let track: UInt64    = 1   // 0 = master, 1...6
-        static let param: UInt64    = 2   // index into the device profile's `params`
+        /// Index into the OP-1 profile's `params`. Each device has its own parameter, so every
+        /// one can carry fixed value strings (Logic's Controls view ignores the dynamic string
+        /// callback and shows raw numbers otherwise). The slot uses the one for `device`.
+        static let param: UInt64    = 2
         static let wave: UInt64     = 3   // index into LfoWave.allCases
-        static let rate: UInt64     = 4   // app rate index 1-25
+        /// App rate index − 1 (0-24 → rates 1-25), so the value strings can start at 0.
+        static let rate: UInt64     = 4
         static let center: UInt64   = 5   // 0-99 display scale
         static let depth: UInt64    = 6   // 0-99 display scale
         static let invert: UInt64   = 7
         // 8 (mode) and 9 (trigger) are reserved for one-shots.
+        static let paramTX6: UInt64 = 10  // index into the TX-6 profile's `params`
+        static let paramTP7: UInt64 = 11  // index into the TP-7 profile's `params`
+
+        /// The param offset for a device index (LfoParamTable.devices order).
+        @inline(__always)
+        static func param(forDevice d: Int) -> UInt64 {
+            d == 1 ? paramTX6 : (d == 2 ? paramTP7 : param)
+        }
     }
 
     static func slot(_ s: Int, _ offset: UInt64) -> UInt64 { slotBase + UInt64(s) * slotStride + offset }
@@ -696,6 +708,12 @@ struct LfoParamTable: ~Copyable {
 /// The plug-in's factory state: the reference screenshot — OP-1 track 1, `p1` sine 85±15,
 /// `p3` inverted 85±15, `p2` inverted 35±20, all rate "2" (8 beats), LFO clock = host × 2/3.
 enum LfoParamDefaults {
+    /// A new slot on the TX-6 / TP-7 starts on that device's first parameter an LFO can drive
+    /// on track 1.
+    private static func firstDrivable(_ profile: DeviceProfile) -> Float {
+        Float(profile.params.firstIndex { !LfoOutput.compile(spec: $0, track: 1, profile: profile).isNone } ?? 0)
+    }
+
     static func value(_ address: UInt64) -> Float {
         switch address {
         case LfoParamAddress.device:      return 0          // op1
@@ -730,8 +748,10 @@ enum LfoParamDefaults {
         case LfoParamAddress.Slot.on:     return p.0
         case LfoParamAddress.Slot.track:  return 1
         case LfoParamAddress.Slot.param:  return p.1
+        case LfoParamAddress.Slot.paramTX6: return firstDrivable(.tx6)
+        case LfoParamAddress.Slot.paramTP7: return firstDrivable(.tp7)
         case LfoParamAddress.Slot.wave:   return Float(LfoWave.allCases.firstIndex(of: .sine) ?? 0)
-        case LfoParamAddress.Slot.rate:   return 7          // "2" = 8 beats
+        case LfoParamAddress.Slot.rate:   return 6          // rate index 7, "2" = 8 beats
         case LfoParamAddress.Slot.center: return p.2
         case LfoParamAddress.Slot.depth:  return p.3
         case LfoParamAddress.Slot.invert: return p.4
@@ -954,9 +974,9 @@ struct LfoRenderCore: ~Copyable {
                 kernel.setSlot(i, table.slot(
                     device: device,
                     track: index(base + LfoParamAddress.Slot.track),
-                    param: index(base + LfoParamAddress.Slot.param),
+                    param: index(base + LfoParamAddress.Slot.param(forDevice: device)),
                     wave: index(base + LfoParamAddress.Slot.wave),
-                    rate: index(base + LfoParamAddress.Slot.rate),
+                    rate: index(base + LfoParamAddress.Slot.rate) + 1,
                     centerDisplay: kRound(Double(raw[Int(base + LfoParamAddress.Slot.center)])),
                     depthDisplay: kRound(Double(raw[Int(base + LfoParamAddress.Slot.depth)])),
                     inverted: flag(base + LfoParamAddress.Slot.invert),
