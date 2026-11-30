@@ -57,6 +57,30 @@
     </li>
   </ul>
 
+  <h2>logic pro plug-in (mac)</h2>
+  <ul>
+    <li>
+      <strong>op1 lfo hero isn't in logic's midi fx list</strong><br>
+      open the op1 lfo hero app once, then quit and reopen logic — logic only looks for new plug-ins when it starts. if it is still missing: logic pro → settings → plug-in manager → reset &amp; rescan selection.
+    </li>
+    <li>
+      <strong>there is no midi fx slot</strong><br>
+      use a software instrument track, not an external midi track — external midi tracks have no midi fx slot.
+    </li>
+    <li>
+      <strong>the plug-in runs but the device doesn't respond</strong><br>
+      the plug-in must be on the same channel strip as an external instrument (utility → external instrument) whose midi destination is your device and whose midi channel is all.
+    </li>
+    <li>
+      <strong>the lfos don't move</strong><br>
+      press play in logic: the lfos follow logic's transport. to keep them running while stopped, set <code>when stopped</code> to <code>free-run</code> at the bottom of the plug-in window.
+    </li>
+    <li>
+      <strong>logic doesn't record the lfo moves</strong><br>
+      logic does not record what a midi fx plug-in sends. automate the plug-in's own settings instead.
+    </li>
+  </ul>
+
   <h2>contact</h2>
   <p>open an issue on github and we'll get back to you:</p>
   <p><a href="https://github.com/andrewralon/op1-lfo-hero/issues">github.com/andrewralon/op1-lfo-hero/issues</a></p>

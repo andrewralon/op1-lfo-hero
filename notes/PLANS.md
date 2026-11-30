@@ -5,7 +5,7 @@ testing records what was *assumed* — not what the code does.
 
 | plan | status |
 |---|---|
-| op1 lfo hero as an Audio Unit (AUv3 MIDI effect) | 🟡 **in progress** — `feature/auv3-plugin`; phase 1 (real-time kernel) ✅ 2026-11-27, phase 2 (headless extension) ✅ except the iPad install; native macOS build ✅ (auval passes); **step 3.2 passed in Logic Pro 13 (2026-11-27)**; next: phase 4 |
+| op1 lfo hero as an Audio Unit (AUv3 MIDI effect) | 🟡 **in progress** — `feature/auv3-plugin`; phases 1, 4 and 6 ✅, the panel (phase 5) works in Logic (one 6/8 check left in 5.4); the Mac ships on the App Store as a universal purchase with the iOS app (6.2, 2026-11-30); the iPad (2.7, 3.1, 3.3) is untested; next: phase 7 |
 | OP-1 tape level, master EQ, sustain, pitch bend | 🟢 **built** (2026-10-23) — unit-tested, all four measured on an OP-1 from a Mac; not yet driven from the app on the iPad (`HARDWARE_CHECKLIST.md`) |
 | TX-6 FX I / FX II transport buttons | 🟡 **deferred** — not built; open questions below |
 | Volume digits clipped in landscape | ✅ **shipped** |
@@ -353,8 +353,16 @@ SUCCEEDED**. The iOS build's registration on this Mac was removed (`pluginkit -r
 - [ ] 7.1 🤖 README section, in-app help copy ("use it in logic"), a CLAUDE.md section for the
       extension (targets, codes, the address contract, how to run `auval`), `FEATURES.md`
       entries, and the IAC-bus recipe for recording the CCs.
+      ⏸ 2026-11-30: `CLAUDE.md` ("Audio Unit plug-in"), the README section, `ios/README.md`, the
+      Logic troubleshooting in `docs/support.html` and `SHIPPING.md` section 8 are done. The Mac
+      app's own instructions already cover "use it in logic". Left: the iOS in-app help (wait for
+      the iPad test), `FEATURES.md` entries, and the IAC-bus recipe (not yet tried in Logic).
 - [ ] 7.2 🤖 Fastfile: add the extension's app identifier to the `match` calls; check that
       `build_app` exports both profiles.
+      ⏸ 2026-11-30, not yet run: the `Matchfile` lists `….au`, and `match` hands `build_app` the
+      profile for each identifier it lists. The iOS lanes now pass `target: "op1-lfo-hero"` to
+      `get_version_number`, which asks which target to use once a project has several. A
+      `fastlane mac beta` lane builds and uploads the Mac app (automatic signing).
 - [ ] 7.3 🙋 App Store Connect: the "available on Mac" toggle (if D5 holds), a "What's New" text,
       new screenshots per `SHIPPING.md`.
 - [ ] 7.4 🙋 TestFlight build → Logic for iPad and Logic Mac retest → submit.
