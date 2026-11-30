@@ -338,13 +338,13 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
 ### Phase 6: native macOS — **promoted to primary (D5), done before phase 3** (🤖)
 
 ✅ 2026-11-27: targets `OP1LFOHeroMac` (container app "op1 lfo hero", `com.andrewralon.op1-lfo-hero`, the same ID as the iOS app (universal purchase), a page of
-Logic instructions) and `OP1LFOHeroMacAU` (`com.andrewralon.op1-lfo-hero.au`, the same ID as the iOS extension, the same sources, sandboxed, hardened runtime, macOS 14+);
+Logic instructions) and `OP1LFOHeroMacAU` (`….mac.au`, the same sources, sandboxed, hardened runtime, macOS 14+);
 scheme `op1-lfo-hero-mac`. Launching the app registers the plug-in; `auval -v aumi olfh Arln` → **AU VALIDATION
 SUCCEEDED**. The iOS build's registration on this Mac was removed (`pluginkit -r`) so only one copy has the codes.
 
 - [x] 6.1 🤖 A macOS app target (a small container app: "open logic, find op1 lfo hero under
       MIDI FX") embedding the same extension sources.
-- [x] 6.2 🙋 Distribution choice: **Mac App Store, universal purchase** (decided 2026-11-30): the Mac app and its extension reuse the iOS bundle IDs (`com.andrewralon.op1-lfo-hero`, `….au`), so macOS is added to the existing App Store Connect record. Not taken: a second listing; 
+- [x] 6.2 🙋 Distribution choice: **Mac App Store, universal purchase** (decided 2026-11-30): the Mac app reuses the iOS app's bundle ID (`com.andrewralon.op1-lfo-hero`; the Mac extension stays `….mac.au`), so macOS is added to the existing App Store Connect record. Not taken: a second listing; 
       Developer ID + notarization (a direct download).
 - [x] 6.3 🤖 Build, `auval` ✅; then 🙋 the Logic Mac test from 3.2.
 
