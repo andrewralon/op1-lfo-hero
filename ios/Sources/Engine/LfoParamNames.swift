@@ -15,7 +15,8 @@ enum LfoParamNames {
     /// hold: send nothing. reset: each parameter's neutral value (bend centred, flat EQ,
     /// sustain off) where it has one, else the LFO's center.
     static let onStop = ["hold", "reset"]
-    static let modes = ["loop", "one-shot on play", "one-shot on note"]
+    /// By `LfoSlot` mode. "1x": once, as the app's one-shot chips; short enough for the panel's column.
+    static let modes = ["loop", "1x on play", "1x on note"]
 
     /// Rate labels as the app shows them on chips: 8…1 for tempo-synced, f1…f17 for free.
     static func rate(_ index: Int) -> String { rateChipLabel(for: index) }

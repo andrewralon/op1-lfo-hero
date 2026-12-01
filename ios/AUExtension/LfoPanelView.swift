@@ -227,6 +227,10 @@ extension EnvironmentValues {
 
 private func trackColor(_ track: Int) -> Color { track == 0 ? C.green : C.track(track) }
 
+/// Labels ("device", "track"…) and secondary text: lighter than the theme's `dim`, which is hard
+/// to read at the panel's small size, and still well below the values' `C.text`.
+private let labelColor = Color(hex: "#9a9a9a")
+
 // MARK: - Panel
 
 struct LfoPanelView: View {
@@ -314,7 +318,7 @@ private struct LfoClockGroup: View {
                 Labeled("signature") {
                     HStack(spacing: m.gap * 0.4) {
                         ValueControl(model: model, spec: .fixedBeats, style: .box)
-                        Text("/").font(.system(size: m.font, design: .monospaced)).foregroundStyle(C.dim)
+                        Text("/").font(.system(size: m.font, design: .monospaced)).foregroundStyle(labelColor)
                         ValueControl(model: model, spec: .fixedUnit, style: .box)
                     }
                 }
@@ -611,7 +615,7 @@ private struct SlotEditor: View {
                         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                             Text(s.rateMeaning(barBeats: model.source?.snapshot().barBeats ?? 0))
                                 .font(.system(size: m.small, design: .monospaced))
-                                .foregroundStyle(C.dim)
+                                .foregroundStyle(labelColor)
                                 .lineLimit(1)
                         }
                         .frame(width: m.meaningW, alignment: .leading)
@@ -646,7 +650,7 @@ private struct SlotEditor: View {
     private func label(_ title: String) -> some View {
         Text(title)
             .font(.system(size: m.small))
-            .foregroundStyle(C.dim)
+            .foregroundStyle(labelColor)
             .gridColumnAlignment(.trailing)
     }
 }
@@ -675,7 +679,7 @@ private struct PanelFooter: View {
                 let st = model.source?.panelStatus ?? LfoPanelStatus(alert: nil, detail: "starting…")
                 let alert = st.alert.map { Text($0).foregroundColor(C.yellow) } ?? Text("")
                 let joiner = Text(st.alert != nil && !st.detail.isEmpty ? " · " : "")
-                (alert + joiner.foregroundColor(C.dim) + Text(st.detail).foregroundColor(C.dim))
+                (alert + joiner.foregroundColor(labelColor) + Text(st.detail).foregroundColor(labelColor))
                     .font(.system(size: m.small, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -700,7 +704,7 @@ private struct Labeled<Content: View>: View {
         HStack(spacing: m.gap * 0.5) {
             Text(title)
                 .font(.system(size: m.small))
-                .foregroundStyle(C.dim)
+                .foregroundStyle(labelColor)
                 .fixedSize()
             content
         }
