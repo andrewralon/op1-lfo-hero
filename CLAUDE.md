@@ -37,7 +37,7 @@ Build new features in `ios/` first. Treat `src/` as a reference for protocol/alg
   - `DeviceProfiles.swift` — the OP-1 / TX-6 / TP-7 profile literals (all CC numbers live here and nowhere else)
   - `LfoKernel.swift` — the real-time LFO kernel and render core used by the Audio Unit (and its parity tests); the app itself still runs `AutomationEngine`
   - `LfoParamNames.swift` — the plug-in's parameter names, value strings and factory presets
-- `UI/` — SwiftUI views, one file per major control: `TrackStripView`, `PanKnobView`, `VolumeFaderView`, `TransportView`, `LFOPanelView`, `WaveformView`, `SplashScreenView`, plus `Theme.swift` for shared colors/styles
+- `UI/` — SwiftUI views, one file per major control: `TrackStripView`, `PanKnobView`, `VolumeFaderView`, `TransportView`, `LFOPanelView`, `WaveformView`, `SplashScreenView`, plus `Theme.swift` for shared colors/styles, `AppRootView` (the window's root, shared by the iOS and Mac apps) and `Platform.swift` (the few UIKit/AppKit names, under one name for both; put new iOS-only calls behind it or `#if os(iOS)`, since the Mac app compiles these files too)
 - `ios/UITests/` — XCUITest target
 
 Build/run: open `ios/op1-lfo-hero.xcodeproj` in Xcode, select a simulator or device, Cmd+R.
@@ -51,7 +51,7 @@ Instrument on the same channel strip). The history, decisions and test results a
 
 | Target | Bundle ID | What it is |
 |---|---|---|
-| `OP1LFOHeroMac` | `com.andrewralon.op1-lfo-hero` | macOS container app: registers the plug-in, shows the Logic steps and a panel preview. **Same bundle ID as the iOS app on purpose** (universal purchase: one App Store record) |
+| `OP1LFOHeroMac` | `com.andrewralon.op1-lfo-hero` | the Mac app: the iOS app's `Sources/` compiled for the Mac (1.2.0, in progress; `notes/PLANS.md` phase 8), plus the Logic steps and a panel preview in their own windows; launching it registers the plug-in. **Same bundle ID as the iOS app on purpose** (universal purchase: one App Store record) |
 | `OP1LFOHeroMacAU` | `com.andrewralon.op1-lfo-hero.mac.au` | the macOS plug-in, embedded in `OP1LFOHeroMac` |
 | `OP1LFOHeroAU` | `com.andrewralon.op1-lfo-hero.au` | the iOS plug-in, embedded in the iOS app (not yet tested on the iPad) |
 

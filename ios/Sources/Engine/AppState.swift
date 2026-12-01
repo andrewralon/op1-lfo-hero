@@ -1,7 +1,9 @@
 import Combine
 import Foundation
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 struct EditorSnapshot: Equatable {
     let param:    ParamSpec
@@ -610,6 +612,9 @@ final class AppState: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // iOS only: a Mac app is never suspended, and keeps sending while another app (Logic)
+        // is in front.
+        #if os(iOS)
         // Suspend master clock timer when backgrounded with no device connected —
         // a connected OP-1 still needs the clock for LFO sync even without tape playing.
         NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
@@ -626,6 +631,7 @@ final class AppState: ObservableObject {
                 self?.clock.resumeMasterTimerIfSuspended()
             }
             .store(in: &cancellables)
+        #endif
 
         // BPM from clock engine
         clock.bpmCallback = { [weak self] newBpm in

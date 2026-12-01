@@ -222,8 +222,9 @@ private struct TourOverlayView: View {
         .accessibilityIdentifier(id)
     }
 
-    /// VoiceOver reads the new card rather than staying on the old one.
+    /// VoiceOver reads the new card rather than staying on the old one. SwiftUI's form of
+    /// `UIAccessibility.post(notification: .screenChanged, …)`, which also works on the Mac.
     private func announce() {
-        UIAccessibility.post(notification: .screenChanged, argument: nil)
+        AccessibilityNotification.ScreenChanged(nil).post()
     }
 }

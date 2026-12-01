@@ -37,13 +37,13 @@ purchase: one listing, one purchase), and **iOS and Mac always carry the same ve
 | **iOS / iPadOS build** | the app (shipped, 1.1.1 is live) | the iOS plug-in, embedded in the app: built, **untested on the iPad** (B) |
 | **macOS build** | the Mac app becomes **the full app** (A): today it is only the Logic setup page | the Mac plug-in, embedded in the Mac app: ✅ **done**, passed in Logic 2026-12-01 |
 
-**Next step:** A1 (the porting decision and the first build of the app's sources for the Mac).
+**Next step:** A2 (the Mac layout), then A3 (MIDI on the Mac). A1 done 2026-12-01.
 
 | track | what | status |
 |---|---|---|
 | — | Mac plug-in: panel controls, lfo clock (project / fixed / multiplier), signature, saved-state migration, tempo and undrivable params left out | ✅ PR #7 merged into `feature/auv3-plugin` 2026-12-01; Logic checks 1-9 passed |
 | — | versions synced at 1.2.0 (every target, plug-in integer 66048) | ✅ `23a0f7e`, on `feature/mac-universal-purchase`; goes into `feature/auv3-plugin` with the next PR |
-| A | the full Mac app (phase 8) | ☐ not started |
+| A | the full Mac app (phase 8) | 🟡 A1 done 2026-12-01: the whole app builds and runs as a native Mac app; A2 next |
 | B | the iOS plug-in on the iPad (2.7, 3.1, 3.3, 7.1's iOS help) | ☐ needs a host (B1) |
 | C | release: App Store Connect, screenshots, TestFlight, submit (phase 7, `SHIPPING.md` 8) | 🟡 C1-C2 done, C3 next once A and B are far enough along |
 
@@ -54,11 +54,26 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
 
 ### A. The full Mac app (details in phase 8)
 
-- [ ] A1 🤖 Decision D7 (porting route, default: native SwiftUI, below) and a first build: the
-      app's `Sources/` (engine and UI) compiled into `OP1LFOHeroMac`, the iOS-only calls behind
-      `#if os(iOS)` with Mac equivalents. Measured 2026-12-01: about 40 iOS-only calls, mostly in
-      `ContentView.swift` (13), `LFOPanelView.swift` (15), `TransportView.swift` (5) and
-      `LFOHeroApp.swift` (3); `AppState` and `USBMidi` import UIKit.
+- [x] A1 🤖 Decision D7 (native SwiftUI) and a first build: the app's `Sources/` (all but
+      `LFOHeroApp.swift`) compiled into `OP1LFOHeroMac`. Done 2026-12-01:
+      - Fewer real changes than the ~40 counted: `Sources/UI/Platform.swift` holds the
+        cross-platform names (`PlatformView`, `PlatformFont`, `decimalPadKeyboard()`,
+        `inlineNavigationTitle()`, `.sheetLeading` / `.sheetDone`, `fullScreenCoverOrSheet`); size
+        classes exist on macOS, so the Mac window just sets `horizontalSizeClass = .regular` and
+        every iPad branch applies. The touch observer and on-deck marker got AppKit twins (a local
+        mouse-down monitor, a pass-through `NSView`). Background/foreground observers stay iOS-only
+        (a Mac app is never suspended).
+      - `AppRootView` (main screen, splash, then the tutorial) is shared by both apps.
+      - Bluetooth: usage string and `com.apple.security.device.bluetooth` added now, so the first
+        launch can't crash; A3 still has to prove BLE MIDI works.
+      - The Mac app's first window is now the app; "logic pro setup" and "plug-in preview" are
+        still windows of their own (A4).
+      - iOS unaffected: 371 unit tests, the tutorial and help/settings UI tests pass.
+      Found on the first run, for later steps: the volume numbers are far too big beside the
+      fader (A2); the status bar lists the Mac's network MIDI sessions ("akai network - …") as if
+      they were devices (A3); SwiftUI reopens whichever window was open at the last quit, so
+      quitting with only the preview open brings back only the preview, and the preview is not
+      in the Window menu (A4).
 - [ ] A2 🤖 A Mac layout: `LayoutMetrics` from the window's size (a resizable window with a
       minimum size, landscape-like), mouse and keyboard instead of touch (hover, scroll, menus in
       place of full-screen sheets), the tutorial and help sheets as Mac windows or sheets.

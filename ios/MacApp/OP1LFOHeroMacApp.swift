@@ -1,26 +1,41 @@
 import SwiftUI
 
-/// The macOS container for the Audio Unit. Launching it once registers the plug-in with the
-/// system; after that it is only a page of instructions. All of the work happens in Logic.
+/// The Mac app: the same app as on iOS (its `Sources/` compiled for the Mac, decision D7 in
+/// notes/PLANS.md), plus the Audio Unit it carries. Launching it registers the plug-in with the
+/// system; the Logic setup steps and a preview of the plug-in's panel have their own windows.
 @main
 struct OP1LFOHeroMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var appState = AppState()
+    @StateObject private var tour = TourController()
 
     init() {
-        // Always open on the instructions. With window restoration on, quitting with only the
-        // preview open brought back only the preview, and the instructions could not be found.
+        // No AppKit window restoration. SwiftUI still reopens whichever of its windows was open
+        // at the last quit (measured 2026-12-01: quitting with only the preview open brings back
+        // only the preview), so the first scene is what opens on a first launch only. A4 fixes
+        // that; until then the Window menu lists the main window.
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
     }
 
     var body: some Scene {
-        // A single window (not a group), so it is listed in the Window menu and ⌘N can't make
-        // copies of it. As the first scene it is the one that opens at launch.
-        Window("op1 lfo hero - setup", id: "instructions") {
+        // Single windows (not groups), so each is listed in the Window menu and ⌘N can't make
+        // copies. The first scene is the one that opens at launch.
+        Window("op1 lfo hero", id: "main") {
+            AppRootView()
+                .environmentObject(appState)
+                .environmentObject(tour)
+                // Laid out as an iPad's: every view that picks iPad sizes reads this.
+                .environment(\.horizontalSizeClass, .regular)
+                // Landscape-shaped, never smaller than the layout can fit (tuned in A2).
+                .frame(minWidth: 1000, idealWidth: 1280, minHeight: 640, idealHeight: 800)
+        }
+
+        Window("op1 lfo hero - logic pro setup", id: "instructions") {
             InstructionsView()
         }
         .windowResizability(.contentSize)
 
-        Window("op1 lfo hero - preview", id: "panel") {
+        Window("op1 lfo hero - plug-in preview", id: "panel") {
             PanelPreviewView()
         }
     }
@@ -56,7 +71,7 @@ private struct InstructionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("op1 lfo hero").font(.title2.bold())
-            Text("the plug-in is installed. you may close this window.")
+            Text("the plug-in is installed.")
                 .foregroundStyle(.secondary)
                 .wraps()
             Divider()

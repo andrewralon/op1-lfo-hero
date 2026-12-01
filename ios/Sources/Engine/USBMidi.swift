@@ -1,7 +1,9 @@
 import Combine
 import CoreMIDI
 import Foundation
+#if os(iOS)
 import UIKit
+#endif
 
 /// CoreMIDI USB MIDI transport. Auto-detects any known TE device plugged in via USB-C.
 /// Sends raw MIDI bytes (no BLE timestamp wrapper). Calls the same onClock/onStart/onStop/onCC
@@ -85,6 +87,8 @@ final class USBMidi: NSObject, ObservableObject {
         q.asyncAfter(deadline: .now() + 1.0) { self.scanForDevices() }
         q.asyncAfter(deadline: .now() + 1.5) { self.scanForDevices() }
 
+        // iOS only: on the Mac the app is never suspended and CoreMIDI's notifications arrive.
+        #if os(iOS)
         // Rescan when app foregrounds — catches any plug/unplug that happened while
         // backgrounded without relying on notifications that iOS may not deliver in background.
         foregroundObserver = NotificationCenter.default.addObserver(
@@ -94,6 +98,7 @@ final class USBMidi: NSObject, ObservableObject {
             guard let self, !self.suppressAutoScan else { return }
             self.midiRunLoop?.perform { self.recreateClient() }
         }
+        #endif
     }
 
     // Tears down and recreates the CoreMIDI client/ports from scratch, forcing a fresh

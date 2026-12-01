@@ -517,9 +517,9 @@ struct DevicePickerView: View {
             }
             .background(C.bg)
             .navigationTitle("midi device")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .sheetDone) {
                     Button("done") { dismiss() }
                 }
             }
@@ -696,12 +696,12 @@ private struct SheetScaffold<Content: View>: View {
             }
             .background(C.bg)
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
                 if showsVersion {
-                    ToolbarItem(placement: .topBarLeading) { VersionLabel() }.withoutBubble()
+                    ToolbarItem(placement: .sheetLeading) { VersionLabel() }.withoutBubble()
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .sheetDone) {
                     Button("done") { dismiss() }
                 }
             }
@@ -849,7 +849,7 @@ private extension ToolbarContent {
     /// iOS 26 draws every toolbar item in a rounded glass bubble, which makes plain text look like
     /// a button. The version is information only, so drop the bubble where the system allows it.
     @ToolbarContentBuilder func withoutBubble() -> some ToolbarContent {
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, macOS 26.0, *) {
             self.sharedBackgroundVisibility(.hidden)
         } else {
             self
