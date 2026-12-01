@@ -93,10 +93,15 @@ apps use `MainActor`.
 ```bash
 cd ios
 xcodebuild -project op1-lfo-hero.xcodeproj -scheme op1-lfo-hero-mac -configuration Debug build
-open ~/Library/Developer/Xcode/DerivedData/op1-lfo-hero-*/Build/Products/Debug/"op1 lfo hero.app"   # registers the plug-in
+osascript -e 'quit app "op1 lfo hero"'   # `open` only brings a running copy to the front
+open "$(xcodebuild -project op1-lfo-hero.xcodeproj -scheme op1-lfo-hero-mac -configuration Debug -showBuildSettings 2>/dev/null \
+  | awk '/ BUILT_PRODUCTS_DIR /{print $3}')/op1 lfo hero.app"   # registers the plug-in
 auval -v aumi olfh Arln     # expect: AU VALIDATION SUCCEEDED
 ```
 
+- Don't open the app through a `DerivedData/op1-lfo-hero-*` glob: every checkout or worktree gets
+  its own folder, and the glob picks the first, often an old build. Ask `xcodebuild` for
+  `BUILT_PRODUCTS_DIR`, as above.
 - `pluginkit -a <path>/OP1LFOHeroAU.appex` registers without launching; `pluginkit -mv -i
   com.andrewralon.op1-lfo-hero.mac.au` lists what is registered. Keep **one** registered copy of the
   codes on a Mac: remove an iOS ("Designed for iPad") copy or an older build with `pluginkit -r`.
