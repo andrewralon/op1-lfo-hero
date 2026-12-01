@@ -73,6 +73,20 @@ Changing any of these after a release breaks every saved host project:
 - **Factory preset order.**
 - New options go at the **end** of a value list, so saved indices keep their meaning.
 
+- **What a value list means**, too: the clock menu (`LfoClockSettings.Choice`: project / fixed /
+  multiplier), the multiplier ratios (sorted by value), the fixed signature's beat unit, and each
+  device's param list. Slot param indices point into `LfoParamTable.params`, the profile's list
+  **minus everything the plug-in cannot drive** (`LfoParamTable.leftOut`: the OP-1's tempo and
+  seven TP-7 transport/record/loop entries, left out on purpose; see "MIDI clock from the
+  plug-in" in `notes/RESEARCH.md`). Adding one back shifts indices: migrate.
+
+**Saved state.** `fullState` holds every value by address under `op1lfohero.params`, plus
+`op1lfohero.version` (now 4); its setter migrates older versions (`LfoStateMigration`). It
+deliberately **drops the base class's `data` key**: `AUAudioUnit` serialises that by the parameter
+tree's *layout*, and restoring it into a tree laid out differently (a parameter moved into a
+group) throws inside `setFullState`, which showed in Logic as a blank plug-in window. So the
+tree's grouping and order are free to change; addresses, identifiers and value meanings are not.
+
 The `version` integer in the `AudioComponents` entry is `major << 16 | minor << 8 | patch`
 (`65536` = 1.0.0). Bump it with every Mac release: hosts cache a plug-in's description and use the
 version to notice an update.
@@ -87,6 +101,30 @@ per step), everything the render path calls defined in `LfoKernel.swift` itself 
 calls. The `AUAudioUnit` subclass is thin glue; logic belongs in `LfoRenderCore`, which the unit
 tests drive directly. The extension targets use `SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated`; the
 apps use `MainActor`.
+
+### Panel controls
+
+Every number in the panel (fixed bpm, signature, center, depth) is one `ValueControl` in
+`LfoPanelView.swift`, so they all behave alike, as Logic's own plug-ins do:
+
+- drag to change it (shift for fine steps, re-anchored mid-drag so it never jumps); scroll over
+  it (Mac); option-click resets it to its `LfoParamDefaults` value (Mac);
+- **double-click to type** on the Mac (single tap on iOS). While typing, up/down step by 1 (shift:
+  10); Return, Tab or clicking away sets the value; Escape cancels;
+- every gesture is one touch … release for host automation; a scroll releases 0.4 s after its last
+  event (`ScrollSession`);
+- the −/+ steppers exist on iOS only (no drag precision on a touchscreen);
+- AppKit-only code (`NSEvent`, the scroll catcher) is behind `#if os(macOS)`: the file is shared
+  with the iOS plug-in and the Mac app's preview.
+
+**There is deliberately no Tab loop** between fields. In a plug-in the host owns the keyboard:
+Logic's own plug-ins are mouse-first, take keys only while a value is being typed, and hand the
+keyboard straight back so Logic's shortcuts (Space = play) keep working. So Tab sets the typed
+value and leaves the field, even though in the stand-alone preview that looks like "nothing
+happens".
+
+Live redraws (waveform, bpm readout) run off `PanelTicker`, a timer in the **common** run-loop
+modes: `TimelineView` and default-mode timers pause while a menu is open or a value is dragged.
 
 ### Building, registering and validating on the Mac
 
@@ -119,11 +157,14 @@ auval -v aumi olfh Arln     # expect: AU VALIDATION SUCCEEDED
 The Mac app renders the plug-in's panel on the real engine (130 bpm, no MIDI) and writes a PNG:
 
 ```bash
-"op1 lfo hero.app/Contents/MacOS/op1 lfo hero" --panel-snapshot panel.png [--size 780x460] [--slot 2] [--stopped] [--meter 6/8] [--ratio <name>]
+"op1 lfo hero.app/Contents/MacOS/op1 lfo hero" --panel-snapshot panel.png [--size 780x460] [--slot 2] [--stopped] [--meter 6/8] [--ratio <name>] [--set <address>=<value> …]
 ```
 
-It writes into the app's sandbox: `~/Library/Containers/com.andrewralon.op1-lfo-hero/Data/tmp/`.
-Copy the result to `/tmp/claude-ss/` with the other screenshots.
+`--ratio` also switches the clock to multiplier; `--set` (repeatable) sets any parameter by
+address, e.g. the longest menu choices for a width check. The app is sandboxed, so the PNG lands
+in its container's tmp folder, which is a **UUID** container
+(`~/Library/Containers/<uuid>/Data/tmp/`), not one named after the bundle ID: use the path it
+prints (`wrote <path>`). Copy the result to `/tmp/claude-ss/` with the other screenshots.
 
 ### Releasing the Mac app
 
