@@ -1484,8 +1484,12 @@ than the smoothed readout, so `ClockEngine.antiJitter = true` again (2026-10-18)
 ## MIDI clock from the plug-in (2026-12-01)
 
 **Decision: tempo is out of the plug-in for now.** The OP-1's `tempo` param (`.virtualTempo`) is
-left out of the plug-in's param lists (`LfoParamTable.leftOut`, state version 3 migrates saved
-slots). In the app, an LFO on tempo retunes the app's own MIDI clock, which the OP-1 follows. The
+left out of the plug-in's param lists (`LfoParamTable.leftOut`; state version 4 migrates saved
+slots by id). So is every other parameter the plug-in cannot drive, which were all TP-7 entries
+once shown as "(n/a)": direction, play and play/stop (`.transport`: in the app they go through
+`ClockEngine`, sending MIDI start/continue/stop, which Logic drops just like clock, and keeping
+the tape-direction state CC 18 needs) and record, rec seq, cue rec and loop (excluded from the
+app's LFO picker too, for safety or because they cannot be modulated). In the app, an LFO on tempo retunes the app's own MIDI clock, which the OP-1 follows. The
 plug-in has no clock of its own to retune, and giving it one is a feature of its own, with the
 complications below. Removed deliberately, not forgotten: this section is the starting point if
 it comes back.
@@ -1519,8 +1523,10 @@ it comes back.
   clock to device" switch, off by default.
 - **Trade-off:** a tempo LFO makes the device drift against Logic's timeline on purpose, so the
   OP-1's tape no longer lines up with Logic's bars. Say so in the panel.
-- **Params:** adding tempo back shifts every OP-1 param index after it: bump the state version
-  and migrate, as `LfoStateMigration.paramFromV2` did for the removal.
+- **Params:** adding tempo (or a TP-7 transport entry) back shifts every param index after it:
+  bump the state version and migrate, as `LfoStateMigration.param(fromVersion:…)` did for the
+  removal. The TP-7's direction, play and play/stop would need the same direct connection plus
+  the plug-in's own transport state (start vs continue, tape direction, the CC 18 resync).
 - Commercial plug-ins sell exactly this capability, e.g. omniCLOCK (rapidflow.shop), which clocks
   hardware from a DAW, Logic included. How they route it was not checked: the page was rate-limited.
 

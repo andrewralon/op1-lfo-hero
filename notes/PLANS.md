@@ -49,7 +49,8 @@ inside the existing App Store app, reaches:
   MIDI FX plug-in's output. Left out of the param menus on 2026-12-01 (`LfoParamTable.leftOut`);
   what it would take is in notes/RESEARCH.md, "MIDI clock from the plug-in".
 - `.transport` bindings, such as the TX-6 FX buttons. An LFO that toggles transport on a stranger's
-  device is the destructive kind of wrong.
+  device is the destructive kind of wrong. The TP-7's (direction, play, play/stop) were left out of
+  the param menus on 2026-12-01, with record, rec seq, cue rec and loop (`LfoParamTable.leftOut`).
 - Recording the generated CCs into Logic regions. Logic does not record MIDI FX output; the
   IAC-bus workaround is documented in step 7.1.
 

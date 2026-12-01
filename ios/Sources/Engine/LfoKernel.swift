@@ -697,19 +697,33 @@ struct LfoParamTable: ~Copyable {
 
     /// The parameters the plug-in offers per device, in profile order. A slot's param index is a
     /// position in this list (not in the profile's `params`), and that order is a persistence
-    /// contract: append only, as in the profile. Parameters a plug-in must not drive on a given
-    /// track stay listed, marked "(n/a)", and resolve to `.none`.
-    static let params: [[ParamSpec]] = devices.map { $0.params.filter { !leftOut($0) } }
+    /// contract: append only, as in the profile.
+    static let params: [[ParamSpec]] = devices.map { profile in
+        profile.params.filter { !leftOut($0, in: profile) }
+    }
 
-    /// Left out of the plug-in entirely: **tempo** (the OP-1's `.virtualTempo`). In the app it
-    /// retunes the app's own MIDI clock, which the OP-1 follows. A plug-in has no such clock:
-    /// Logic owns the tempo, no plug-in can change it, and Logic drops clock and start/stop from
-    /// a MIDI FX plug-in's output (measured). Bringing it back means the plug-in sending its own
-    /// clock to the device over its own CoreMIDI connection, which works from the sandbox but
-    /// needs device selection, transport messages and a per-instance switch: see "MIDI clock
-    /// from the plug-in" in notes/RESEARCH.md. Bringing it back changes the indices after it,
-    /// so it needs a state version and a migration (`LfoStateMigration`), as removing it did.
-    static func leftOut(_ spec: ParamSpec) -> Bool { spec.role == .tempo }
+    /// Left out of the plug-in entirely: every parameter it cannot drive on any track (once shown
+    /// as "(n/a)"). Removed deliberately, out of scope for now (2026-12-01):
+    /// - **tempo** (the OP-1's `.virtualTempo`). In the app it retunes the app's own MIDI clock,
+    ///   which the OP-1 follows. A plug-in has no such clock: Logic owns the tempo, no plug-in can
+    ///   change it, and Logic drops clock and start/stop from a MIDI FX plug-in's output
+    ///   (measured).
+    /// - **TP-7 direction, play, play/stop** (`.transport`). In the app they go through
+    ///   `ClockEngine`: MIDI start/continue/stop (dropped by Logic, as clock is), the tape's
+    ///   direction state, and the stop/continue resync CC 18 needs because it is additive.
+    /// - **TP-7 record, rec seq, cue rec, loop** (`lfoTargetable: false`). Out of the app's LFO
+    ///   picker too: record can destroy a take, cue rec had no observable effect, and loop is a
+    ///   state machine (in, then out, then off) that a sweep would only scramble.
+    ///
+    /// The first two groups need the plug-in to send to the device over its own CoreMIDI
+    /// connection, with its own transport state: see "MIDI clock from the plug-in" in
+    /// notes/RESEARCH.md. Bringing any of them back changes the indices after it, so it needs a
+    /// state version and a migration (`LfoStateMigration`), as removing them did.
+    static func leftOut(_ spec: ParamSpec, in profile: DeviceProfile) -> Bool {
+        !(0...profile.trackCount).contains {
+            !LfoOutput.compile(spec: spec, track: $0, profile: profile).isNone
+        }
+    }
 
     static let maxParams = params.map(\.count).max() ?? 0
 

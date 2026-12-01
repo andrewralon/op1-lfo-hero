@@ -30,17 +30,12 @@ enum LfoParamNames {
         return LfoParamTable.params[d].indices.map { param(device: d, index: $0) }
     }
 
-    /// Parameter label for a device. Parameters the plug-in will not drive are marked.
+    /// Parameter label for a device. Every entry can be driven on at least one track
+    /// (`LfoParamTable.leftOut`).
     static func param(device: Int, index: Int) -> String {
         let d = max(0, min(LfoParamTable.devices.count - 1, device))
-        let profile = LfoParamTable.devices[d]
         let list = LfoParamTable.params[d]
-        guard index >= 0, index < list.count else { return "—" }
-        let spec = list[index]
-        let drivable = (0...profile.trackCount).contains {
-            LfoOutput.compile(spec: spec, track: $0, profile: profile) != .none
-        }
-        return drivable ? spec.name : "\(spec.name) (n/a)"
+        return list.indices.contains(index) ? list[index].name : "—"
     }
 }
 
@@ -117,10 +112,11 @@ enum LfoFactoryPresets {
 /// - Version 1 had a two-way clock mode (follow host / fixed bpm) and kept "follow project" inside
 ///   the ratio list, which was in this order:
 ///   × 1/2, × 2/3, × 3/4, × 1, × 4/3, × 3/2, × 2, follow project, × 1/4, × 4.
-/// - Versions 1 and 2 indexed a slot's param by the device profile's whole `params` list, which
-///   includes the OP-1's tempo. Version 3 indexes `LfoParamTable.params`, without it.
+/// - A slot's param index: versions 1-2 indexed the device profile's whole `params` list;
+///   version 3 the list without the OP-1's tempo; version 4 `LfoParamTable.params`, without
+///   anything the plug-in cannot drive (tempo, and seven TP-7 transport, record and loop entries).
 enum LfoStateMigration {
-    static let currentVersion = 3
+    static let currentVersion = 4
 
     private static let v1Ratios: [Double] = [1.0 / 2, 2.0 / 3, 3.0 / 4, 1, 4.0 / 3, 3.0 / 2, 2, 0, 1.0 / 4, 4]
 
@@ -133,12 +129,18 @@ enum LfoStateMigration {
         return (Float(choice.rawValue), Float(index))
     }
 
-    /// A version 1-2 param index (into the profile's `params`) → the version 3 index (into
-    /// `LfoParamTable.params`), matched by id. Nil for a parameter the plug-in no longer offers
-    /// (tempo): the caller switches that slot off, as it could never drive anything.
-    static func paramFromV2(device: Int, index: Float) -> Float? {
+    /// The param list a state of `version` (1-3) indexed into (see above).
+    private static func savedList(version: Int, device d: Int) -> [ParamSpec] {
+        let all = LfoParamTable.devices[d].params
+        return version <= 2 ? all : all.filter { $0.role != .tempo }
+    }
+
+    /// A saved param index → the current index (into `LfoParamTable.params`), matched by id.
+    /// Nil for a parameter the plug-in no longer offers: the caller switches that slot off, as it
+    /// could never drive anything. An index past the old list is returned as is.
+    static func param(fromVersion version: Int, device: Int, index: Float) -> Float? {
         let d = max(0, min(LfoParamTable.devices.count - 1, device))
-        let old = LfoParamTable.devices[d].params
+        let old = savedList(version: version, device: d)
         let i = Int(index.rounded())
         guard old.indices.contains(i) else { return index }
         return LfoParamTable.params[d].firstIndex { $0.id == old[i].id }.map(Float.init)

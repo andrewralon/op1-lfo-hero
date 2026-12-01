@@ -234,12 +234,12 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
                 values[LfoParamAddress.clockMode] = clock.choice
                 values[LfoParamAddress.clockRatio] = clock.ratio
             }
-            if version < 3 {
+            if version < 4 {   // param indices: see LfoStateMigration
                 for slot in 0..<LfoKernel.capacity {
                     for device in LfoParamTable.devices.indices {
                         let address = LfoParamAddress.slot(slot, LfoParamAddress.Slot.param(forDevice: device))
                         guard let old = values[address] else { continue }
-                        if let new = LfoStateMigration.paramFromV2(device: device, index: old) {
+                        if let new = LfoStateMigration.param(fromVersion: version, device: device, index: old) {
                             values[address] = new
                         } else {
                             values[address] = LfoParamDefaults.value(address)

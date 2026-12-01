@@ -276,36 +276,46 @@ final class LfoRenderCoreTests: XCTestCase {
         XCTAssertEqual(M.clockFromV1(mode: 0, ratio: 99).choice, multiplier)      // clamped to × 4
     }
 
-    /// Tempo is out of the plug-in (see `LfoParamTable.leftOut`): not in any menu, and nothing
-    /// else is missing. The OP-1's list is then entirely drivable, so it shows no "(n/a)".
-    func testTempoIsLeftOut() {
+    /// What the plug-in leaves out (`LfoParamTable.leftOut`): exactly the parameters it cannot
+    /// drive on any track: the OP-1's tempo and seven TP-7 entries. Nothing else is missing.
+    func testUndrivableParamsAreLeftOut() {
+        let leftOut: [[String]] = [
+            ["tempo"],
+            [],
+            ["tp7.rec", "tp7.direction", "tp7.playPress", "tp7.play", "tp7.recSeq", "tp7.cueRec", "tp7.loop"],
+        ]
         for (d, profile) in LfoParamTable.devices.enumerated() {
-            XCTAssertFalse(LfoParamTable.params[d].contains { $0.role == .tempo }, profile.id)
             XCTAssertEqual(LfoParamTable.params[d].map(\.id),
-                           profile.params.filter { $0.role != .tempo }.map(\.id), profile.id)
+                           profile.params.map(\.id).filter { !leftOut[d].contains($0) }, profile.id)
+            for spec in LfoParamTable.params[d] {
+                XCTAssertTrue((0...profile.trackCount).contains {
+                    LfoOutput.compile(spec: spec, track: $0, profile: profile) != .none
+                }, "\(profile.id) \(spec.id)")
+            }
+            XCTAssertFalse(LfoParamNames.params(device: d).contains { $0.contains("(n/a)") }, profile.id)
         }
-        XCTAssertEqual(LfoParamTable.params[0].count, DeviceProfile.op1Field.params.count - 1)
-        XCTAssertFalse(LfoParamNames.params(device: 0).contains { $0.contains("tempo") || $0.contains("(n/a)") })
     }
 
-    /// Version 2 indexed the whole OP-1 profile, tempo (index 3) included.
-    func testVersion2ParamIndicesMigrate() {
+    /// Saved param indices are remapped by id. Versions 1-2 indexed the whole profile (OP-1
+    /// tempo at 3); version 3 the profile without tempo (the TP-7's seven still in).
+    func testSavedParamIndicesMigrate() {
         typealias M = LfoStateMigration
-        let op1 = DeviceProfile.op1Field.params
-        XCTAssertEqual(op1[3].id, "tempo")
-        XCTAssertEqual(M.paramFromV2(device: 0, index: 0), 0)                          // volume
-        XCTAssertEqual(M.paramFromV2(device: 0, index: 2), 2)                          // mute
-        XCTAssertNil(M.paramFromV2(device: 0, index: 3))                               // tempo: gone
-        for i in 4..<op1.count {
-            let new = M.paramFromV2(device: 0, index: Float(i))!
-            XCTAssertEqual(LfoParamTable.params[0][Int(new)].id, op1[i].id)
-        }
-        for d in 1..<LfoParamTable.devices.count {                                     // no tempo: unchanged
-            for i in LfoParamTable.devices[d].params.indices {
-                XCTAssertEqual(M.paramFromV2(device: d, index: Float(i)), Float(i))
+        for (version, d) in [(2, 0), (2, 1), (2, 2), (3, 0), (3, 1), (3, 2)] {
+            let profile = LfoParamTable.devices[d]
+            let old = version <= 2 ? profile.params : profile.params.filter { $0.role != .tempo }
+            for (i, spec) in old.enumerated() {
+                let new = M.param(fromVersion: version, device: d, index: Float(i))
+                if let j = LfoParamTable.params[d].firstIndex(where: { $0.id == spec.id }) {
+                    XCTAssertEqual(new, Float(j), "v\(version) \(profile.id) \(spec.id)")
+                } else {
+                    XCTAssertNil(new, "v\(version) \(profile.id) \(spec.id)")
+                }
             }
         }
-        XCTAssertEqual(M.paramFromV2(device: 0, index: 99), 99)                        // out of range: as is
+        XCTAssertNil(M.param(fromVersion: 2, device: 0, index: 3))                    // tempo
+        XCTAssertEqual(M.param(fromVersion: 2, device: 0, index: 4), 3)               // par 1
+        XCTAssertEqual(M.param(fromVersion: 3, device: 0, index: 3), 3)               // par 1, already
+        XCTAssertEqual(M.param(fromVersion: 2, device: 0, index: 99), 99)             // out of range: as is
     }
 
     func testPerBarFromTheParameterAndTheSnapshotsBars() {
