@@ -24,18 +24,19 @@ enum LfoParamNames {
     /// Value strings for the 0-based rate parameter (rate index − 1).
     static let rates = (1...25).map { rateChipLabel(for: $0) }
 
-    /// Value strings for a device's param parameter: every entry of its profile, by index.
+    /// Value strings for a device's param parameter: every entry of `LfoParamTable.params`, by index.
     static func params(device: Int) -> [String] {
-        let profile = LfoParamTable.devices[max(0, min(LfoParamTable.devices.count - 1, device))]
-        return profile.params.indices.map { param(device: device, index: $0) }
+        let d = max(0, min(LfoParamTable.devices.count - 1, device))
+        return LfoParamTable.params[d].indices.map { param(device: d, index: $0) }
     }
 
     /// Parameter label for a device. Parameters the plug-in will not drive are marked.
     static func param(device: Int, index: Int) -> String {
         let d = max(0, min(LfoParamTable.devices.count - 1, device))
         let profile = LfoParamTable.devices[d]
-        guard index >= 0, index < profile.params.count else { return "—" }
-        let spec = profile.params[index]
+        let list = LfoParamTable.params[d]
+        guard index >= 0, index < list.count else { return "—" }
+        let spec = list[index]
         let drivable = (0...profile.trackCount).contains {
             LfoOutput.compile(spec: spec, track: $0, profile: profile) != .none
         }
@@ -90,7 +91,7 @@ enum LfoFactoryPresets {
         var v: [UInt64: Float] = [:]
         for a in 0..<LfoParamAddress.count { v[UInt64(a)] = LfoParamDefaults.value(UInt64(a)) }
         v[LfoParamAddress.device] = 0
-        let op1 = DeviceProfile.op1Field.params
+        let op1 = LfoParamTable.params[0]
         typealias F = LfoParamAddress.Slot
         for i in 0..<LfoKernel.capacity {
             let a = { LfoParamAddress.slot(i, $0) }
@@ -112,11 +113,14 @@ enum LfoFactoryPresets {
 // MARK: - Saved-state migration
 
 /// Converts parameter values saved by an older version of the plug-in (`op1lfohero.version` in
-/// its full state). Version 1, before release, had a two-way clock mode (follow host / fixed bpm)
-/// and kept "follow project" inside the ratio list, which was in this order:
-/// × 1/2, × 2/3, × 3/4, × 1, × 4/3, × 3/2, × 2, follow project, × 1/4, × 4.
+/// its full state), all from before release:
+/// - Version 1 had a two-way clock mode (follow host / fixed bpm) and kept "follow project" inside
+///   the ratio list, which was in this order:
+///   × 1/2, × 2/3, × 3/4, × 1, × 4/3, × 3/2, × 2, follow project, × 1/4, × 4.
+/// - Versions 1 and 2 indexed a slot's param by the device profile's whole `params` list, which
+///   includes the OP-1's tempo. Version 3 indexes `LfoParamTable.params`, without it.
 enum LfoStateMigration {
-    static let currentVersion = 2
+    static let currentVersion = 3
 
     private static let v1Ratios: [Double] = [1.0 / 2, 2.0 / 3, 3.0 / 4, 1, 4.0 / 3, 3.0 / 2, 2, 0, 1.0 / 4, 4]
 
@@ -127,5 +131,16 @@ enum LfoStateMigration {
             ?? LfoClockSettings.defaultRatioIndex
         let choice: LfoClockSettings.Choice = mode >= 0.5 ? .fixed : (old == 0 ? .project : .multiplier)
         return (Float(choice.rawValue), Float(index))
+    }
+
+    /// A version 1-2 param index (into the profile's `params`) → the version 3 index (into
+    /// `LfoParamTable.params`), matched by id. Nil for a parameter the plug-in no longer offers
+    /// (tempo): the caller switches that slot off, as it could never drive anything.
+    static func paramFromV2(device: Int, index: Float) -> Float? {
+        let d = max(0, min(LfoParamTable.devices.count - 1, device))
+        let old = LfoParamTable.devices[d].params
+        let i = Int(index.rounded())
+        guard old.indices.contains(i) else { return index }
+        return LfoParamTable.params[d].firstIndex { $0.id == old[i].id }.map(Float.init)
     }
 }

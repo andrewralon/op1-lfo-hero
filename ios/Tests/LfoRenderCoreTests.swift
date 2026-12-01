@@ -13,7 +13,7 @@ final class LfoParamTableTests: XCTestCase {
         let table = LfoParamTable()
         var compared = 0
         for (d, profile) in LfoParamTable.devices.enumerated() {
-            for (j, spec) in profile.params.enumerated() {
+            for (j, spec) in LfoParamTable.params[d].enumerated() {
                 for track in 0...LfoParamTable.maxTrack {
                     for (w, wave) in LfoWave.allCases.enumerated() {
                         let rate = 1 + (j + track + w) % 25
@@ -39,7 +39,7 @@ final class LfoParamTableTests: XCTestCase {
     /// Where a parameter's default slider position maps to its rest value (pitch bend 49 → 8192).
     func testDefaultCentreMapsToRestValue() {
         let table = LfoParamTable()
-        let j = DeviceProfile.op1Field.params.firstIndex { $0.id == "op1.pitchbend" }!
+        let j = LfoParamTable.params[0].firstIndex { $0.id == "op1.pitchbend" }!
         let s = table.slot(device: 0, track: 0, param: j, wave: 0, rate: 5, centerDisplay: 49,
                            depthDisplay: 10, inverted: false, enabled: true)
         XCTAssertEqual(s.center, 8192)
@@ -194,11 +194,11 @@ final class LfoRenderCoreTests: XCTestCase {
         var core = LfoRenderCore()
         core.set(LfoParamAddress.device, 1)   // tx6
         let tx6 = DeviceProfile.tx6
-        let j = tx6.params.firstIndex { LfoOutput.compile(spec: $0, track: 2, profile: tx6) != .none }!
+        let j = LfoParamTable.params[1].firstIndex { LfoOutput.compile(spec: $0, track: 2, profile: tx6) != .none }!
         core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.paramTX6), Float(j))
         core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.track), 2)
         core.render(sampleTime: 0, timing: timing(0), events: nil)
-        let want = LfoOutput.compile(spec: tx6.params[j], track: 2, profile: tx6)
+        let want = LfoOutput.compile(spec: LfoParamTable.params[1][j], track: 2, profile: tx6)
         guard case .cc(let status, let number, _) = want else { return XCTFail("not a CC: \(want)") }
         XCTAssertTrue(outs(core).contains { $0.status == status && $0.data1 == number })
     }
@@ -276,6 +276,38 @@ final class LfoRenderCoreTests: XCTestCase {
         XCTAssertEqual(M.clockFromV1(mode: 0, ratio: 99).choice, multiplier)      // clamped to × 4
     }
 
+    /// Tempo is out of the plug-in (see `LfoParamTable.leftOut`): not in any menu, and nothing
+    /// else is missing. The OP-1's list is then entirely drivable, so it shows no "(n/a)".
+    func testTempoIsLeftOut() {
+        for (d, profile) in LfoParamTable.devices.enumerated() {
+            XCTAssertFalse(LfoParamTable.params[d].contains { $0.role == .tempo }, profile.id)
+            XCTAssertEqual(LfoParamTable.params[d].map(\.id),
+                           profile.params.filter { $0.role != .tempo }.map(\.id), profile.id)
+        }
+        XCTAssertEqual(LfoParamTable.params[0].count, DeviceProfile.op1Field.params.count - 1)
+        XCTAssertFalse(LfoParamNames.params(device: 0).contains { $0.contains("tempo") || $0.contains("(n/a)") })
+    }
+
+    /// Version 2 indexed the whole OP-1 profile, tempo (index 3) included.
+    func testVersion2ParamIndicesMigrate() {
+        typealias M = LfoStateMigration
+        let op1 = DeviceProfile.op1Field.params
+        XCTAssertEqual(op1[3].id, "tempo")
+        XCTAssertEqual(M.paramFromV2(device: 0, index: 0), 0)                          // volume
+        XCTAssertEqual(M.paramFromV2(device: 0, index: 2), 2)                          // mute
+        XCTAssertNil(M.paramFromV2(device: 0, index: 3))                               // tempo: gone
+        for i in 4..<op1.count {
+            let new = M.paramFromV2(device: 0, index: Float(i))!
+            XCTAssertEqual(LfoParamTable.params[0][Int(new)].id, op1[i].id)
+        }
+        for d in 1..<LfoParamTable.devices.count {                                     // no tempo: unchanged
+            for i in LfoParamTable.devices[d].params.indices {
+                XCTAssertEqual(M.paramFromV2(device: d, index: Float(i)), Float(i))
+            }
+        }
+        XCTAssertEqual(M.paramFromV2(device: 0, index: 99), 99)                        // out of range: as is
+    }
+
     func testPerBarFromTheParameterAndTheSnapshotsBars() {
         var core = LfoRenderCore()
         core.set(LfoParamAddress.clockMode, Float(LfoClockSettings.Choice.project.rawValue))
@@ -340,8 +372,8 @@ final class LfoRenderCoreTests: XCTestCase {
         XCTAssertEqual(LfoParamNames.rates.first, "8")
         XCTAssertEqual(LfoParamNames.rates[6], "2")     // the default, rate index 7
         XCTAssertEqual(LfoParamNames.rates.last, "f17")
-        for (d, profile) in LfoParamTable.devices.enumerated() {
-            XCTAssertEqual(LfoParamNames.params(device: d).count, profile.params.count)
+        for d in LfoParamTable.devices.indices {
+            XCTAssertEqual(LfoParamNames.params(device: d).count, LfoParamTable.params[d].count)
         }
         XCTAssertEqual(LfoParamNames.params(device: 0)[Int(LfoParamDefaults.value(LfoParamAddress.slot(0, LfoParamAddress.Slot.param)))], "par 1")
     }

@@ -45,7 +45,9 @@ inside the existing App Store app, reaches:
 **Non-goals for v1:**
 - MIDI clock master/slave and SPP/tape transport. The host owns the clock, and Logic's own MIDI
   sync settings send clock to the device.
-- Tempo as an LFO target. A plug-in cannot change the host's tempo.
+- Tempo as an LFO target. A plug-in cannot change the host's tempo, and Logic drops clock from a
+  MIDI FX plug-in's output. Left out of the param menus on 2026-12-01 (`LfoParamTable.leftOut`);
+  what it would take is in notes/RESEARCH.md, "MIDI clock from the plug-in".
 - `.transport` bindings, such as the TX-6 FX buttons. An LFO that toggles transport on a stranger's
   device is the destructive kind of wrong.
 - Recording the generated CCs into Logic regions. Logic does not record MIDI FX output; the

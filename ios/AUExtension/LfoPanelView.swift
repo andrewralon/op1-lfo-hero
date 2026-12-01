@@ -118,7 +118,7 @@ final class LfoPanelModel: ObservableObject {
     }
 
     func paramShort(_ s: LfoSlotSummary) -> String {
-        let params = profile.params
+        let params = LfoParamTable.params[device]
         return params.indices.contains(s.param) ? params[s.param].short : "?"
     }
 

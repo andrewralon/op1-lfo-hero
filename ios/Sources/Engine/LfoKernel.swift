@@ -695,10 +695,23 @@ struct LfoParamTable: ~Copyable {
     static let rateCount = 26          // indices 0...25; 0 is unused, as in the app
     static let waveCount = LfoWave.allCases.count
 
-    /// Parameter indices are positions in the device profile's `params`, whose order is already a
-    /// persistence contract (DeviceProfiles.swift), so a saved slot keeps pointing at the same
-    /// parameter. Parameters a plug-in must not drive keep their index and resolve to `.none`.
-    static let maxParams = devices.map(\.params.count).max() ?? 0
+    /// The parameters the plug-in offers per device, in profile order. A slot's param index is a
+    /// position in this list (not in the profile's `params`), and that order is a persistence
+    /// contract: append only, as in the profile. Parameters a plug-in must not drive on a given
+    /// track stay listed, marked "(n/a)", and resolve to `.none`.
+    static let params: [[ParamSpec]] = devices.map { $0.params.filter { !leftOut($0) } }
+
+    /// Left out of the plug-in entirely: **tempo** (the OP-1's `.virtualTempo`). In the app it
+    /// retunes the app's own MIDI clock, which the OP-1 follows. A plug-in has no such clock:
+    /// Logic owns the tempo, no plug-in can change it, and Logic drops clock and start/stop from
+    /// a MIDI FX plug-in's output (measured). Bringing it back means the plug-in sending its own
+    /// clock to the device over its own CoreMIDI connection, which works from the sandbox but
+    /// needs device selection, transport messages and a per-instance switch: see "MIDI clock
+    /// from the plug-in" in notes/RESEARCH.md. Bringing it back changes the indices after it,
+    /// so it needs a state version and a migration (`LfoStateMigration`), as removing it did.
+    static func leftOut(_ spec: ParamSpec) -> Bool { spec.role == .tempo }
+
+    static let maxParams = params.map(\.count).max() ?? 0
 
     private struct Entry {
         var output: LfoOutput = .none
@@ -740,8 +753,8 @@ struct LfoParamTable: ~Copyable {
         entries.initialize(repeating: Entry(), count: entryCount)
         paramCounts = .allocate(capacity: Self.devices.count)
         for (d, profile) in Self.devices.enumerated() {
-            paramCounts[d] = profile.params.count
-            for (j, spec) in profile.params.enumerated() {
+            paramCounts[d] = Self.params[d].count
+            for (j, spec) in Self.params[d].enumerated() {
                 for t in 0...Self.maxTrack {
                     entries[(d * Self.maxParams + j) * (Self.maxTrack + 1) + t] = Entry(   // index(d, j, t)
                         output: LfoOutput.compile(spec: spec, track: t, profile: profile),
@@ -847,8 +860,11 @@ struct LfoParamTable: ~Copyable {
 enum LfoParamDefaults {
     /// A new slot on the TX-6 / TP-7 starts on that device's first parameter an LFO can drive
     /// on track 1.
-    private static func firstDrivable(_ profile: DeviceProfile) -> Float {
-        Float(profile.params.firstIndex { !LfoOutput.compile(spec: $0, track: 1, profile: profile).isNone } ?? 0)
+    private static func firstDrivable(_ device: Int) -> Float {
+        let profile = LfoParamTable.devices[device]
+        return Float(LfoParamTable.params[device].firstIndex {
+            !LfoOutput.compile(spec: $0, track: 1, profile: profile).isNone
+        } ?? 0)
     }
 
     static func value(_ address: UInt64) -> Float {
@@ -869,7 +885,7 @@ enum LfoParamDefaults {
         let rel = address - LfoParamAddress.slotBase
         let slot = Int(rel / LfoParamAddress.slotStride)
         let field = rel % LfoParamAddress.slotStride
-        let op1 = DeviceProfile.op1Field.params
+        let op1 = LfoParamTable.params[0]
         let index = { (id: String) in Float(op1.firstIndex { $0.id == id } ?? 0) }
         // (on, param, center, depth, invert) per slot; the rest share track 1, sine, rate "2".
         let preset: [(Float, Float, Float, Float, Float)] = [
@@ -887,8 +903,8 @@ enum LfoParamDefaults {
         case LfoParamAddress.Slot.on:     return p.0
         case LfoParamAddress.Slot.track:  return 1
         case LfoParamAddress.Slot.param:  return p.1
-        case LfoParamAddress.Slot.paramTX6: return firstDrivable(.tx6)
-        case LfoParamAddress.Slot.paramTP7: return firstDrivable(.tp7)
+        case LfoParamAddress.Slot.paramTX6: return firstDrivable(1)
+        case LfoParamAddress.Slot.paramTP7: return firstDrivable(2)
         case LfoParamAddress.Slot.wave:   return Float(LfoWave.allCases.firstIndex(of: .sine) ?? 0)
         case LfoParamAddress.Slot.rate:   return 6          // rate index 7, "2" = 8 beats
         case LfoParamAddress.Slot.center: return p.2
