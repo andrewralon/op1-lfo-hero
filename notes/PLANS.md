@@ -5,7 +5,7 @@ testing records what was *assumed* — not what the code does.
 
 | plan | status |
 |---|---|
-| op1 lfo hero as an Audio Unit (AUv3 MIDI effect) | 🟡 **in progress** — `feature/auv3-plugin`; phases 1, 4 and 6 ✅, the panel (phase 5) works in Logic (one 6/8 check left in 5.4); the Mac ships on the App Store as a universal purchase with the iOS app (6.2, 2026-11-30); the iPad (2.7, 3.1, 3.3) is untested; next: phase 7 |
+| op1 lfo hero as an Audio Unit (AUv3 MIDI effect), **release 1.2.0** | 🟡 **in progress**: 1.2.0 ships four things in one App Store record: the iOS app, the iOS plug-in, the Mac app (new: the full app) and the Mac plug-in (✅ passed in Logic 2026-12-01). See the tracker at the top of the plan |
 | OP-1 tape level, master EQ, sustain, pitch bend | 🟢 **built** (2026-10-23) — unit-tested, all four measured on an OP-1 from a Mac; not yet driven from the app on the iPad (`HARDWARE_CHECKLIST.md`) |
 | TX-6 FX I / FX II transport buttons | 🟡 **deferred** — not built; open questions below |
 | Volume digits clipped in landscape | ✅ **shipped** |
@@ -26,6 +26,85 @@ For what the code actually does, read these instead:
 > `~/Repos/op1-lfo-hero-auv3`. That keeps it out of GitHub Desktop's way. Each step is tagged 🤖
 > (Claude does it unattended) or 🙋 (needs your hands, eyes or accounts). Claude does every 🤖
 > step it can reach, and stops only at a 🙋 gate.
+
+## Release 1.2.0: tracker (start here)
+
+Decided 2026-12-01: **1.2.0 ships four things**, all in the one App Store record (universal
+purchase: one listing, one purchase), and **iOS and Mac always carry the same version number**.
+
+| | app | plug-in |
+|---|---|---|
+| **iOS / iPadOS build** | the app (shipped, 1.1.1 is live) | the iOS plug-in, embedded in the app: built, **untested on the iPad** (B) |
+| **macOS build** | the Mac app becomes **the full app** (A): today it is only the Logic setup page | the Mac plug-in, embedded in the Mac app: ✅ **done**, passed in Logic 2026-12-01 |
+
+**Next step:** A1 (the porting decision and the first build of the app's sources for the Mac).
+
+| track | what | status |
+|---|---|---|
+| — | Mac plug-in: panel controls, lfo clock (project / fixed / multiplier), signature, saved-state migration, tempo and undrivable params left out | ✅ PR #7 merged into `feature/auv3-plugin` 2026-12-01; Logic checks 1-9 passed |
+| — | versions synced at 1.2.0 (every target, plug-in integer 66048) | ✅ `23a0f7e`, on `feature/mac-universal-purchase`; goes into `feature/auv3-plugin` with the next PR |
+| A | the full Mac app (phase 8) | ☐ not started |
+| B | the iOS plug-in on the iPad (2.7, 3.1, 3.3, 7.1's iOS help) | ☐ needs a host (B1) |
+| C | release: App Store Connect, screenshots, TestFlight, submit (phase 7, `SHIPPING.md` 8) | 🟡 C1-C2 done, C3 next once A and B are far enough along |
+
+Order: A and B can overlap (B mostly waits on you); C3 onwards waits for both, because both
+platforms submit 1.2.0 together. Branches: work continues on `feature/mac-universal-purchase`,
+merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (PR #6) at release.
+**Merging to `main` publishes `docs/`** (GitHub Pages), so the support and home pages change then.
+
+### A. The full Mac app (details in phase 8)
+
+- [ ] A1 🤖 Decision D7 (porting route, default: native SwiftUI, below) and a first build: the
+      app's `Sources/` (engine and UI) compiled into `OP1LFOHeroMac`, the iOS-only calls behind
+      `#if os(iOS)` with Mac equivalents. Measured 2026-12-01: about 40 iOS-only calls, mostly in
+      `ContentView.swift` (13), `LFOPanelView.swift` (15), `TransportView.swift` (5) and
+      `LFOHeroApp.swift` (3); `AppState` and `USBMidi` import UIKit.
+- [ ] A2 🤖 A Mac layout: `LayoutMetrics` from the window's size (a resizable window with a
+      minimum size, landscape-like), mouse and keyboard instead of touch (hover, scroll, menus in
+      place of full-screen sheets), the tutorial and help sheets as Mac windows or sheets.
+- [ ] A3 🤖 MIDI on the Mac: USB via CoreMIDI (works in the sandbox, measured from the plug-in);
+      Bluetooth MIDI needs the `com.apple.security.device.bluetooth` entitlement and a usage
+      string. Clock master and slave as on iOS.
+- [ ] A4 🤖 The Logic setup page and the panel preview move into the app's menus (e.g. Help →
+      "use it in logic pro"); launching the app still registers the plug-in.
+- [ ] A5 🤖 Guard: the app and the plug-in must not both drive the same device (duplicate CCs,
+      two clocks). At least a warning; design in phase 8.
+- [ ] A6 🤖 Tests: the unit tests also run for the Mac target where they touch shared code;
+      Mac screenshots (16:10) generated, as `capture_screenshots.sh` does for iOS.
+- [ ] A7 🙋 Hands-on on the Mac with the OP-1 (and the TX-6 / TP-7 if at hand): connect, LFOs,
+      clock both ways, transport, the tutorial, help and settings. Then a round of fixes.
+
+### B. The iOS plug-in on the iPad
+
+- [ ] B1 🙋 Pick a host. **Logic Pro for iPad**: 1 month free, then $4.99/month or $49/year (US);
+      needs iPadOS 26 and an A12 or later (iPad Pro Dawg, iPad8,9, is an A12Z: fine on iPadOS 26).
+      **AUM** (Kymatica): about $20.99 once, hosts AUv3 MIDI effects with its own transport.
+      Logic for iPad is the one the support page and reviewers will think of; AUM tests the
+      "no host transport" path (`when stopped = free-run`).
+- [ ] B2 🙋 3.1 / 3.3 with Claude's click-by-click steps (checked against the host's current
+      guide first): the plug-in loads, the panel fits the iPad, the OP-1 moves, a saved project
+      reopens, automation records. 2.7's iPad panel screenshots.
+- [ ] B3 🤖 Fixes from B2; the iOS in-app help gets a "use it as a plug-in" entry (7.1).
+
+### C. Release 1.2.0 (phase 7, `SHIPPING.md` sections 1-8)
+
+- [x] C1 🤖 Developer portal: App ID `com.andrewralon.op1-lfo-hero.au` registered (API, 2026-12-01).
+- [x] C2 🤖 `fastlane ios certs`: the `.au` development and App Store profiles are in match.
+- [ ] C3 🤖 App Store Connect: add the **macOS** platform to the record, version **1.2.0** (no
+      submission; invisible until submitted). Can be done any time.
+- [ ] C4 🙋 Pricing and Availability: turn **off** "iPhone and iPad apps on Apple silicon Macs"
+      (a Mac must never get the iPad build: a second copy of the plug-in codes).
+- [ ] C5 🤖 Versions (done: 1.2.0 everywhere), "What's New" for both platforms, the macOS
+      description and keywords, `docs/index.html` ("what's new in 1.2.0", the Mac), the support
+      page for the Mac app, the reviewer notes (the button is now "preview the plug-in"; with a
+      full Mac app, lead with the app).
+- [ ] C6 🤖 Screenshots: iOS as usual (does the plug-in need one?), Mac 16:10: the app, and Logic
+      with the plug-in open.
+- [ ] C7 🤖 `fastlane ios beta` and `fastlane mac beta` (Release builds; `auval` on the Release
+      build first).
+- [ ] C8 🙋 TestFlight on both: the app on iPhone/iPad and Mac, the plug-in in Logic (Mac) and in
+      B1's host (iPad). App Store signing is not the debug signing tested so far.
+- [ ] C9 🙋 Submit both 1.2.0 versions; then PR #6 to `main` (publishes `docs/`), tag `v1.2.0`.
 
 ## Goal
 
@@ -149,6 +228,7 @@ Default state = the screenshot: slots 1–3 = `1·p1·sin·2·85±15`, `1↑↓�
 | D4 | Plug-in UI | A purpose-built slot panel that reuses `Theme`, `WaveformView` and the chip view, not the full `LFOPanelView` | The app's compose-then-start chip flow does not fit fixed, automatable slots, and refactoring a 1218-line view away from `AppState` is the biggest risk to the app. |
 | D5 | Mac route | ~~Designed for iPad first~~ → **native macOS is the primary deliverable** (decided 2026-11-27: "do it for macos"); the iOS AUv3 stays as the iPad bonus | Works on Intel Macs, independent of Logic's iOS-plug-in support, no iPad app on the Mac, distributable outside the iOS App Store. Same component codes on both, so Logic for iPad projects open on the Mac. Turn off "available on Mac" for the iOS app (7.3) so a Mac never has two copies. |
 | D6 | Price | Free, inside the existing app | Changes the App Store setup if it is an in-app purchase. |
+| D7 | How the Mac app is built (2026-12-01) | **Native SwiftUI**: the existing `OP1LFOHeroMac` target compiles the app's `Sources/` with `#if os(iOS)` around the iOS-only calls | The Mac bundle already exists and carries the tested native plug-in, under the shared bundle ID. **Mac Catalyst** would replace that bundle with a Catalyst build and need the plug-in rebuilt and retested as a Catalyst extension. **Designed for iPad** on Mac stays off: no Intel Macs, and a second copy of the plug-in codes. |
 
 ## Steps
 
@@ -308,7 +388,12 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       [--size WxH] [--slot N]` writes a PNG into the app's sandbox tmp
       (`~/Library/Containers/com.andrewralon.op1-lfo-hero/Data/tmp/`) and quits. Checked at
       600×380, 780×460 (default) and 1100×650. iPad: not yet (needs an iOS host; see 2.7/3.3).
-- [ ] 5.4 🙋 Review the screenshots and a hands-on session in Logic.
+- [x] 5.4 🙋 Review the screenshots and a hands-on session in Logic.
+      ✅ **2026-12-01, all nine Logic checks passed** after the PR #7 rounds: loads (and saved
+      projects reopen), menus without tempo or "(n/a)", value editing (drag, shift, scroll,
+      double-click to type, option-click), Space after typing, Touch/Latch automation, live redraw
+      with a menu open, lfo clock project / fixed / multiplier with the signature, the OP-1
+      responds and on stop hold / reset, Logic's Controls view in panel order.
       Round 1 (2026-11-28): works in Logic. Changes asked for, done: no title of our own (Logic
       already names the plug-in at the bottom of its window, and a plug-in cannot remove that);
       chip text no longer shrinks (`minimumScaleFactor` scaled the text but not the ⇅ image, so
@@ -329,7 +414,7 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       musical context. The waveform grid is the host's meter (a line per meter beat, bars
       brighter) over whole bars; rate meanings read "2 bars" when they are a whole number of bars;
       the footer shows the meter. Snapshot flags `--meter 6/8 --ratio "4 per bar"`.
-      ☐ Confirm in Logic that the footer reads 6/8 and the log's "bar from" values step by 3.
+      ✅ 2026-12-01: covered by the Logic pass below (the header shows the project's meter).
       Round 4: "4 per bar is not intuitive" — the ratio was a hack. **Following the project is now
       the default**: the lfo clock menu is one choice, "follow project" (clock ratio index 7, the
       new parameter default), "host tempo" (then the old ratio menu) or "fixed bpm"; the two
@@ -369,6 +454,39 @@ SUCCEEDED**. The iOS build's registration on this Mac was removed (`pluginkit -r
 - [ ] 7.3 🙋 App Store Connect: the "available on Mac" toggle (if D5 holds), a "What's New" text,
       new screenshots per `SHIPPING.md`.
 - [ ] 7.4 🙋 TestFlight build → Logic for iPad and Logic Mac retest → submit.
+      → now tracked as C1-C9 in the 1.2.0 tracker at the top.
+
+### Phase 8: the full Mac app (1.2.0, decided 2026-12-01; tracked as A1-A7 at the top)
+
+Replaces the `FEATURES.md` "later" item "a full macos app". The Mac app keeps its bundle ID
+(`com.andrewralon.op1-lfo-hero`), its embedded plug-in and its launch-time registration; what
+changes is that its window is the app itself, not a page of Logic steps.
+
+What carries over unchanged: the engine (`Sources/Engine/`: MIDI transports, clock, automation,
+device profiles), already Foundation/CoreMIDI/CoreBluetooth, all of which exist on macOS; most of
+the SwiftUI views. What needs Mac work:
+
+- **iOS-only calls** (about 40, A1): haptics (no Mac equivalent: drop), `UIScreen`/`UIDevice`
+  checks (the window's size instead), `fullScreenCover` (a sheet or window), `UIApplication`
+  (idle timer, opening URLs → `NSWorkspace`), `UIColor`/`UIImage` (SwiftUI or AppKit types),
+  size classes. `Theme.swift` already shows the pattern (`#if os(iOS)`).
+- **Layout** (A2): `LayoutMetrics` keeps its two-tier model; Tier 1 comes from the window's size,
+  treated like iPad landscape, with a minimum window size so nothing clips. CLAUDE.md's rules
+  still apply (fractions, no hard-coded points). Controls built for touch (scrub values, the pan
+  knob, faders) get mouse drag and scroll, as the plug-in's `ValueControl` does.
+- **Windows and menus** (A4): the main window is the app; Help, settings and the tutorial as on
+  iOS; a menu item opens the Logic setup steps and the plug-in preview (today's windows).
+- **Two senders, one device** (A5): the app and a running plug-in would both send CCs, and the
+  app may send clock. Options: (a) a warning in the app's status bar while the plug-in runs on
+  this Mac (the plug-in and app share an app group, so the plug-in can publish a heartbeat);
+  (b) only a note in help. Default: (a) if the app group works for a sandboxed extension in
+  Logic's process, else (b).
+- **Tests and screenshots** (A6): the shared unit tests already run on the iOS simulator; add a
+  macOS test run for anything `#if os(macOS)`. Mac App Store screenshots at 16:10 (1280×800 up
+  to 2880×1800), generated rather than hand-taken where possible.
+- **Risks:** the iOS app's UI tests must stay green after every `#if` (run them per step); the
+  tutorial overlay and sheets are the most iOS-shaped parts; Bluetooth MIDI on the Mac is
+  untested.
 
 ## Risks
 
