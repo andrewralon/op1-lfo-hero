@@ -275,3 +275,22 @@ func nativeToUI(_ v: Double, valueMax: Double) -> Double {
 func uiToMidi(_ v: Double) -> Int {
     (Int(v) * 127 + 98) / 99
 }
+
+/// The words for pointing at things in user-facing text: touch on iOS, the mouse on the Mac. The
+/// help, tutorial and status text interpolate these ("\(GestureWord.tap) to connect a device") instead
+/// of saying "tap", because the Mac app shows the same text.
+enum GestureWord {
+    #if os(iOS)
+    static let tap = "tap"
+    static let tapping = "tapping"
+    static let doubleTap = "double-tap"
+    static let longPress = "long-press"
+    static let touch = "touch"
+    #else
+    static let tap = "click"
+    static let tapping = "clicking"
+    static let doubleTap = "double-click"
+    static let longPress = "click and hold"
+    static let touch = "click"
+    #endif
+}

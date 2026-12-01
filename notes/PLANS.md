@@ -37,13 +37,13 @@ purchase: one listing, one purchase), and **iOS and Mac always carry the same ve
 | **iOS / iPadOS build** | the app (shipped, 1.1.1 is live) | the iOS plug-in, embedded in the app: built, **untested on the iPad** (B) |
 | **macOS build** | the Mac app becomes **the full app** (A): today it is only the Logic setup page | the Mac plug-in, embedded in the Mac app: ✅ **done**, passed in Logic 2026-12-01 |
 
-**Next step:** A2 (the Mac layout), then A3 (MIDI on the Mac). A1 done 2026-12-01.
+**Next step:** finish A2 (needs the Mac's screen awake: the tutorial on the Mac, the iOS UI tests), then A3 (MIDI on the Mac).
 
 | track | what | status |
 |---|---|---|
 | — | Mac plug-in: panel controls, lfo clock (project / fixed / multiplier), signature, saved-state migration, tempo and undrivable params left out | ✅ PR #7 merged into `feature/auv3-plugin` 2026-12-01; Logic checks 1-9 passed |
 | — | versions synced at 1.2.0 (every target, plug-in integer 66048) | ✅ `23a0f7e`, on `feature/mac-universal-purchase`; goes into `feature/auv3-plugin` with the next PR |
-| A | the full Mac app (phase 8) | 🟡 A1 done 2026-12-01: the whole app builds and runs as a native Mac app; A2 next |
+| A | the full Mac app (phase 8) | 🟡 A1 done 2026-12-01: the whole app builds and runs as a native Mac app; A2 mostly done |
 | B | the iOS plug-in on the iPad (2.7, 3.1, 3.3, 7.1's iOS help) | ☐ needs a host (B1) |
 | C | release: App Store Connect, screenshots, TestFlight, submit (phase 7, `SHIPPING.md` 8) | 🟡 C1-C2 done, C3 next once A and B are far enough along |
 
@@ -69,14 +69,30 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       - The Mac app's first window is now the app; "logic pro setup" and "plug-in preview" are
         still windows of their own (A4).
       - iOS unaffected: 371 unit tests, the tutorial and help/settings UI tests pass.
-      Found on the first run, for later steps: the volume numbers are far too big beside the
-      fader (A2); the status bar lists the Mac's network MIDI sessions ("akai network - …") as if
+      Found on the first run, for later steps: the status bar lists the Mac's network MIDI sessions ("akai network - …") as if
       they were devices (A3); SwiftUI reopens whichever window was open at the last quit, so
       quitting with only the preview open brings back only the preview, and the preview is not
       in the Window menu (A4).
 - [ ] A2 🤖 A Mac layout: `LayoutMetrics` from the window's size (a resizable window with a
       minimum size, landscape-like), mouse and keyboard instead of touch (hover, scroll, menus in
       place of full-screen sheets), the tutorial and help sheets as Mac windows or sheets.
+      Done 2026-12-01:
+      - The main screen at 1000×672 (the minimum) and 1500×782 matches the iPad landscape layout
+        (compared with `testLandscapeLayout` on the 13" iPad): no layout change was needed. The
+        volume digits either side of the fader are the iPad's design, not a bug (A1's note was
+        wrong).
+      - Help and settings open from the Mac menus: **settings… (⌘,)** in the app menu, **op1 lfo
+        hero help (⌘?)** in Help, beside "use it in logic pro…" and "preview the plug-in" (so the
+        preview is reachable again; A4 still has the window-restoration fix). Their state moved
+        to `AppState.showHelp` / `showSettings`; `--uitest-open help|settings` opens one at launch.
+      - Sheets on the Mac: the version sits left of "done" (Mac sheets show no top-left items);
+        the icon art moved to `SharedAssets.xcassets`, in both apps (it was blank on the Mac, in
+        the sheets and the splash).
+      - Wording: help, tutorial and status text say "click" / "double-click" / "click and hold" on
+        the Mac (`GestureWord` in `Models.swift`); iOS text unchanged.
+      Left: look at the tutorial on the Mac (its spotlight and cards); the iOS UI tests for this
+      round (the unit tests pass; the UI test runner can't start while the Mac's screen is
+      locked); optional: scroll wheel on the knobs, faders and value boxes, as the plug-in has.
 - [ ] A3 🤖 MIDI on the Mac: USB via CoreMIDI (works in the sandbox, measured from the plug-in);
       Bluetooth MIDI needs the `com.apple.security.device.bluetooth` entitlement and a usage
       string. Clock master and slave as on iOS.

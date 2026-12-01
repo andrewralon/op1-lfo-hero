@@ -76,6 +76,14 @@ final class AppState: ObservableObject {
     /// it is set the waveform shows the LFO being set up, not the running ones. A touch rather
     /// than a changed value: pressing a control counts even if it ends up where it started.
     @Published var onDeckTouched = false
+    /// The help and settings sheets. Here rather than in the view that shows them, so the Mac
+    /// app's menus (Help, ⌘,) can open them too. `--uitest-open help|settings` opens one at launch.
+    @Published var showHelp = AppState.launchSheet == "help"
+    @Published var showSettings = AppState.launchSheet == "settings"
+    private static var launchSheet: String? {
+        let args = CommandLine.arguments
+        return args.firstIndex(of: "--uitest-open").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+    }
 
     // Displayed lfo range (derived)
     var lfoRange: String {

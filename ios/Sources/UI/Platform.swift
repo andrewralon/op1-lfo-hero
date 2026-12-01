@@ -42,12 +42,14 @@ extension View {
 }
 
 extension ToolbarItemPlacement {
-    /// The top left of a sheet on iOS; the leading edge of its toolbar on the Mac.
+    /// The top left of a sheet on iOS. A Mac sheet shows no `.navigation` items (measured), so
+    /// there it goes in the sheet's bottom bar, left of "done". Text only: a button here would
+    /// take Escape.
     static var sheetLeading: ToolbarItemPlacement {
         #if os(iOS)
         .topBarLeading
         #else
-        .navigation
+        .cancellationAction
         #endif
     }
 

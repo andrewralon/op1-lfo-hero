@@ -594,9 +594,9 @@ enum HelpCopy {
             return "op1 lfo hero sends beat-synced lfos to your \(list). this quick tour shows what each control does and how to use it. you can replay it any time from help."
         case .statusBar:
             // Two tap targets: the connection (left) and the tempo mode (right).
-            return "two buttons. left: midi connection (usb-c and ble), tap to pick and connect to a device. right: tempo source, tap to switch between app (midi sync) and \(clk) (beat match)."
+            return "two buttons. left: midi connection (usb-c and ble), \(GestureWord.tap) to pick and connect to a device. right: tempo source, \(GestureWord.tap) to switch between app (midi sync) and \(clk) (beat match)."
         case .mutePad:
-            return "tap a track's colored number pad to mute or unmute it."
+            return "\(GestureWord.tap) a track's colored number pad to mute or unmute it."
         case .panKnob:
             return "drag up/down on a track's knob to pan right/left."
         case .volumeFader:
@@ -604,31 +604,31 @@ enum HelpCopy {
         case .transport:
             return "play and stop the \(dev)'s tape. left/right arrows (op-1 field and tp-7) move tape backward and forward. -/+ (tx-6) change tempo bpm."
         case .bpm:
-            return "drag up/down to scrub the tempo. double-tap or long-press to type an exact bpm."
+            return "drag up/down to scrub the tempo. \(GestureWord.doubleTap) or \(GestureWord.longPress) to type an exact bpm."
         case .tempoMode:
-            return "tap to switch the tempo source: app (midi sync) or \(clk) (beat match). then set the \(dev) to match."
+            return "\(GestureWord.tap) to switch the tempo source: app (midi sync) or \(clk) (beat match). then set the \(dev) to match."
         case .trackToggle:
-            return "choose which tracks the lfo drives. tap to cycle off → on → inverted."
+            return "choose which tracks the lfo drives. \(GestureWord.tap) to cycle off → on → inverted."
         case .masterToggle:
-            return "applies the lfo parameter to master, not a track. only avilable for some parameters. tap to cycle off → on → inverted."
+            return "applies the lfo parameter to master, not a track. only avilable for some parameters. \(GestureWord.tap) to cycle off → on → inverted."
         case .preview:
             return "preview the lfo live while changing settings, so you can hear the effect before creating an lfo."
         case .paramPicker:
-            return "choose what the lfo changes. drag up/down to scrub through the parameters, or tap to open the list. tap the bolt icon to step to the next parameter."
+            return "choose what the lfo changes. drag up/down to scrub through the parameters, or \(GestureWord.tap) to open the list. \(GestureWord.tap) the bolt icon to step to the next parameter."
         case .wavePicker:
-            return "choose the lfo's wave shape. drag up/down to scrub through the shapes, or tap to open the list. tap the wave icon to step to the next shape. slope is a single ramp over twice the speed, best as 1x on slow free rates. hold sends the center value, use with 1x to reset a parameter."
+            return "choose the lfo's wave shape. drag up/down to scrub through the shapes, or \(GestureWord.tap) to open the list. \(GestureWord.tap) the wave icon to step to the next shape. slope is a single ramp over twice the speed, best as 1x on slow free rates. hold sends the center value, use with 1x to reset a parameter."
         case .speedBox:
-            return "choose the lfo's speed. 8 to 1 are synced to the tempo, fastest to slowest. f1 to f17 are free and ignore the tempo, slowest to fastest. drag up/down to scrub it, or tap to open the list. tap the timer icon to step to the next speed."
+            return "choose the lfo's speed. 8 to 1 are synced to the tempo, fastest to slowest. f1 to f17 are free and ignore the tempo, slowest to fastest. drag up/down to scrub it, or \(GestureWord.tap) to open the list. \(GestureWord.tap) the timer icon to step to the next speed."
         case .centerBox:
-            return "choose the center value the lfo swings around. drag up/down to scrub it, or tap the center icon to snap it to the current value."
+            return "choose the center value the lfo swings around. drag up/down to scrub it, or \(GestureWord.tap) the center icon to snap it to the current value."
         case .depthBox:
             return "choose the depth the lfo swings either side of center. drag up/down to scrub it."
         case .waveform:
-            return "shows the lfo you're setting up while you touch its controls, otherwise every running lfo in its track's color."
+            return "shows the lfo you're setting up while you \(GestureWord.touch) its controls, otherwise every running lfo in its track's color."
         case .startButtons:
             return "create an lfo from current settings that loops (repeat) or runs once (1x). or delete all lfos."
         case .chipArea:
-            return "lfo chips created as loop or 1x are shown here. tap chips to pause, long-press to edit (and again to save changes), or tap × to delete."
+            return "lfo chips created as loop or 1x are shown here. \(GestureWord.tap) chips to pause, \(GestureWord.longPress) to edit (and again to save changes), or \(GestureWord.tap) × to delete."
         case .helpSettings:
             return "show descriptions for every control, or replay this tutorial, from help. change options from settings."
         }
@@ -804,24 +804,24 @@ struct HelpView: View {
         let dev = app.profile.displayName
         let clk = app.profile.caps.clockLabel
         return [
-        (HelpCopy.title(.mutePad), Text("tap a track's colored number pad to mute/unmute it. bright colored background = unmuted; dark background = muted.")),
+        (HelpCopy.title(.mutePad), Text("\(GestureWord.tap) a track's colored number pad to mute/unmute it. bright colored background = unmuted; dark background = muted.")),
         (HelpCopy.title(.panKnob), Text("drag up/down on a knob to pan right/left. release near top dead center to snap to center.\n[vertical scrubbing for horizontal controls like pan are weird. i'm open to better ideas...]")),
         (HelpCopy.title(.volumeFader), Text("drag up/down on a fader to set that track's volume. drag to the side for fine scrubbing.")),
         (HelpCopy.title(.transport), Text("play/stop control op1 tape playback (play only works when the app is the clock master). play resumes from where the last play stopped, not from where you moved the tape by hand. left/right arrow buttons (op-1 field and tp-7) move the device's tape position backward/forward. -/+ buttons (tx-6) adjust the tempo bpm.")),
         (HelpCopy.title(.tempoMode), app.profile.caps.canBeClockMaster
-            ? Text("tap the metronome icon to switch the clock source. then change the \(dev) to match.\n· \(Text("\(clk) (beat match)").foregroundColor(C.track(1))) — \(dev) is master — lfos follow the \(dev)'s tempo.\n· \(Text("app (midi sync)").foregroundColor(C.green)) — app is master — app controls the \(dev)'s transport (play/stop/back/forward).")
+            ? Text("\(GestureWord.tap) the metronome icon to switch the clock source. then change the \(dev) to match.\n· \(Text("\(clk) (beat match)").foregroundColor(C.track(1))) — \(dev) is master — lfos follow the \(dev)'s tempo.\n· \(Text("app (midi sync)").foregroundColor(C.green)) — app is master — app controls the \(dev)'s transport (play/stop/back/forward).")
             : Text("the \(dev) does not send midi clock, so the app is always the tempo source. its lfos run on the app's own clock and the transport buttons drive the \(dev) over cc.")),
-        (HelpCopy.title(.bpm), Text("drag up/down to scrub the tempo. double-tap or long-press the box to type an exact bpm.\n· app tempo control of op-1 field requires 'app (midi sync)' mode and usb-c\n· op-1 field ble midi does not send tempo change messages")),
-        (HelpCopy.title(.trackToggle), Text("tap to cycle off → on → inverted. tracks apply the lfo to that single track; master applies it to the selected master-capable parameter (e.g. tempo) across all tracks.")),
+        (HelpCopy.title(.bpm), Text("drag up/down to scrub the tempo. \(GestureWord.doubleTap) or \(GestureWord.longPress) the box to type an exact bpm.\n· app tempo control of op-1 field requires 'app (midi sync)' mode and usb-c\n· op-1 field ble midi does not send tempo change messages")),
+        (HelpCopy.title(.trackToggle), Text("\(GestureWord.tap) to cycle off → on → inverted. tracks apply the lfo to that single track; master applies it to the selected master-capable parameter (e.g. tempo) across all tracks.")),
         (HelpCopy.title(.preview), Text("enables live preview: the current editor settings are sent to the device in real time as you adjust them, so you can hear the effect while dialing in speed, depth, center, and wave shape. no chip is created — press repeat or 1x to create an lfo.")),
-        (HelpCopy.title(.paramPicker), Text("choose which parameter the lfo modulates, and which waveform shape it follows. drag up/down on a box to scrub through its options, or tap it to open the list. tap the icons to step to the next option.\n· \(Text("slope").bold()) — one rising ramp over twice the speed. best as 1x on slow free rates, and it stays at the top.\n· \(Text("hold").bold()) — sends the center value and ignores depth. use with 1x to reset a parameter.")),
-        (HelpCopy.title(.speedBox), Text("drag up/down on a box to scrub its value. on speed, tap the box to open the list, or tap the speed (timer) icon to step to the next speed value one at a time. speed sets lfo speed, depth sets its range, center sets its midpoint.")),
-        (HelpCopy.title(.waveform), Text("while you set one up (a selected chip, preview on, or after you touch any of the lfo controls, until you touch anywhere else), shows only that lfo. otherwise shows every running lfo overlaid, colored per track, and leaves out paused ones. with none running, it shows the current settings as a preview.")),
+        (HelpCopy.title(.paramPicker), Text("choose which parameter the lfo modulates, and which waveform shape it follows. drag up/down on a box to scrub through its options, or \(GestureWord.tap) it to open the list. \(GestureWord.tap) the icons to step to the next option.\n· \(Text("slope").bold()) — one rising ramp over twice the speed. best as 1x on slow free rates, and it stays at the top.\n· \(Text("hold").bold()) — sends the center value and ignores depth. use with 1x to reset a parameter.")),
+        (HelpCopy.title(.speedBox), Text("drag up/down on a box to scrub its value. on speed, \(GestureWord.tap) the box to open the list, or \(GestureWord.tap) the speed (timer) icon to step to the next speed value one at a time. speed sets lfo speed, depth sets its range, center sets its midpoint.")),
+        (HelpCopy.title(.waveform), Text("while you set one up (a selected chip, preview on, or after you \(GestureWord.touch) any of the lfo controls, until you \(GestureWord.touch) anywhere else), shows only that lfo. otherwise shows every running lfo overlaid, colored per track, and leaves out paused ones. with none running, it shows the current settings as a preview.")),
         (HelpCopy.title(.startButtons), Text("start the lfo looping (repeat), run it once (one-shot), or delete all lfos.")),
-        (HelpCopy.title(.chipArea), Text("lfos are shown as chips with abbreviated names. example: 'track/master·parameter·wave·speed·center±depth·repeat/loop'.\n· \(Text("tap").bold()) — toggle the lfo on/off\n· \(Text("long-press").bold()) — edit the controls for selected chip and hear changes live, then long-press again to save changes.\n· \(Text("tap anywhere else").bold()) — cancel the current edit.\n· \(Text("×").bold()) — stop and delete the lfo.")),
+        (HelpCopy.title(.chipArea), Text("lfos are shown as chips with abbreviated names. example: 'track/master·parameter·wave·speed·center±depth·repeat/loop'.\n· \(Text("\(GestureWord.tap)").bold()) — toggle the lfo on/off\n· \(Text("\(GestureWord.longPress)").bold()) — edit the controls for selected chip and hear changes live, then \(GestureWord.longPress) again to save changes.\n· \(Text("\(GestureWord.tap) anywhere else").bold()) — cancel the current edit.\n· \(Text("×").bold()) — stop and delete the lfo.")),
         (HelpCopy.title(.statusBar), Text(app.profile.caps.canBeClockMaster
-            ? "· left side: midi device — tap it to connect to a usb or ble device\n· right side: tempo source — tap it to switch the tempo source (same as tapping the metronome icon)"
-            : "· left side: midi device — tap it to connect to a usb or ble device\n· right side: tempo source — always set to 'app' on the \(dev)."))
+            ? "· left side: midi device — \(GestureWord.tap) it to connect to a usb or ble device\n· right side: tempo source — \(GestureWord.tap) it to switch the tempo source (same as \(GestureWord.tapping) the metronome icon)"
+            : "· left side: midi device — \(GestureWord.tap) it to connect to a usb or ble device\n· right side: tempo source — always set to 'app' on the \(dev)."))
         ]
     }
 
@@ -916,7 +916,7 @@ struct SettingsView: View {
 
             toggleItem(
                 "clean up one-shot lfo chips",
-                "when a one-shot lfo chip finishes, delete it from the list. off = keep it in a paused state; tap it to run it again.",
+                "when a one-shot lfo chip finishes, delete it from the list. off = keep it in a paused state; \(GestureWord.tap) it to run it again.",
                 $cleanupOneShots
             )
 

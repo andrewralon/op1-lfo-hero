@@ -51,8 +51,8 @@ extension DeviceProfile {
         // tempo-mode wording is from notes/RESEARCH.md; the app cannot see the mode, only whether
         // clock arrives.
         setupSteps: [
-            "for the app to control the op-1, set op-1 to `midi sync` and tap the metronome so it reads `app`.",
-            "for the op-1 to control the app, set op-1 to `beat match` and tap the metronome so it reads `op1`.",
+            "for the app to control the op-1, set op-1 to `midi sync` and \(GestureWord.tap) the metronome so it reads `app`.",
+            "for the op-1 to control the app, set op-1 to `beat match` and \(GestureWord.tap) the metronome so it reads `op1`.",
             "usb-c is required for the app to control the tempo on the op-1.",
             "op-1 does not send midi values when controls change on the device, so the app displays what the app last sent, not what just changed on op-1.",
         ]
@@ -226,7 +226,7 @@ extension DeviceProfile {
         // Verified on hardware: a default TX-6 ignores the app entirely until both are set.
         setupSteps: [
             "for the app to control the tx-6, set `midi -> control` to `in`. set `clock -> src` to match your connection: `usb` or `ble`. tx-6 only accepts clock and play/stop from that source.",
-            "for the tx-6 to control the app, set `midi -> control` to `out`. set `clock -> src` to `internal` and set `clock -> out` to `on`. tap the metronome so it reads `tx6`. the −/+ buttons then move both tempos together.",
+            "for the tx-6 to control the app, set `midi -> control` to `out`. set `clock -> src` to `internal` and set `clock -> out` to `on`. \(GestureWord.tap) the metronome so it reads `tx6`. the −/+ buttons then move both tempos together.",
             "lfos restart when you press play in the app only.",
         ]
     )

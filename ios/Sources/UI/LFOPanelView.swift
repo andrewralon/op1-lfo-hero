@@ -16,8 +16,8 @@ private struct ClockWaitingBanner: ViewModifier {
                     // (an op-1 in the wrong tempo mode).
                     let device = app.profile.caps.clockLabel
                     Text(app.isConnected
-                         ? "lfos paused — no clock from \(device). tap to use the app clock"
-                         : "lfos paused — \(device) not connected. tap to use the app clock")
+                         ? "lfos paused — no clock from \(device). \(GestureWord.tap) to use the app clock"
+                         : "lfos paused — \(device) not connected. \(GestureWord.tap) to use the app clock")
                         .font(.system(size: m.lfoChipFont, weight: .semibold, design: .monospaced))
                         .foregroundColor(C.yellow)
                         .multilineTextAlignment(.center)
@@ -199,8 +199,6 @@ struct LFOPanelView: View {
     @State private var editorSnapshot: EditorSnapshot? = nil
     @State private var chipSnapshot: LfoClip? = nil
     @State private var showDeleteConfirm = false
-    @State private var showHelp = false
-    @State private var showSettings = false
     /// Choose the parameter an LFO will drive with the cycle button (the picker goes through
     /// `recentre` itself, so that a drag only re-centers where it lands).
     ///
@@ -479,7 +477,7 @@ struct LFOPanelView: View {
     }
 
     @ViewBuilder private var helpBtn: some View {
-        Button { showHelp = true } label: {
+        Button { app.showHelp = true } label: {
             Image(systemName: "questionmark.circle.fill").font(.system(size: m.actionIconSize))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(C.bg3).foregroundColor(C.text)
@@ -489,7 +487,7 @@ struct LFOPanelView: View {
     }
 
     @ViewBuilder private var settingsBtn: some View {
-        Button { showSettings = true } label: {
+        Button { app.showSettings = true } label: {
             Image(systemName: "gearshape.fill").font(.system(size: m.actionIconSize))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(C.bg3).foregroundColor(C.text)
@@ -714,24 +712,24 @@ struct LFOPanelView: View {
             selectedLfoID = nil
         }
         .sheet(isPresented: Binding(
-            get: { !m.isIpad && showHelp },
-            set: { if !$0 { showHelp = false } }
+            get: { !m.isIpad && app.showHelp },
+            set: { if !$0 { app.showHelp = false } }
         )) { HelpView() }
         .fullScreenCoverOrSheet(isPresented: Binding(
-            get: { m.isIpad && showHelp },
-            set: { if !$0 { showHelp = false } }
+            get: { m.isIpad && app.showHelp },
+            set: { if !$0 { app.showHelp = false } }
         )) { HelpView() }
         .sheet(isPresented: Binding(
-            get: { !m.isIpad && showSettings },
-            set: { if !$0 { showSettings = false } }
+            get: { !m.isIpad && app.showSettings },
+            set: { if !$0 { app.showSettings = false } }
         )) { SettingsView() }
         .fullScreenCoverOrSheet(isPresented: Binding(
-            get: { m.isIpad && showSettings },
-            set: { if !$0 { showSettings = false } }
+            get: { m.isIpad && app.showSettings },
+            set: { if !$0 { app.showSettings = false } }
         )) { SettingsView() }
         // The tutorial never sits over a sheet, and replay waits for these to close.
-        .onChange(of: showHelp)     { _, shown in tour.sheet(shown) }
-        .onChange(of: showSettings) { _, shown in tour.sheet(shown) }
+        .onChange(of: app.showHelp)     { _, shown in tour.sheet(shown) }
+        .onChange(of: app.showSettings) { _, shown in tour.sheet(shown) }
     }
 }
 

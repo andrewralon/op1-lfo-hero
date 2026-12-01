@@ -52,6 +52,7 @@
 		9E608FEA8D0D7416E8D2243F /* DeviceProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100102FF0000000000010 /* DeviceProfile.swift */; };
 		A02FF0C02F912AA8F8D1F839 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7BD2FDE4BC80060AA2D /* Models.swift */; };
 		A063E87F7396B001E499C7AB /* AudioUnitViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4340FE45C6E444F836B11B0 /* AudioUnitViewController.swift */; };
+		A92876ADFFC4F9C48DFA14AE /* SharedAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A58B33D3B40234A4CC713670 /* SharedAssets.xcassets */; };
 		AF2BFFF4FC3CF14BF558CC74 /* MidiRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7E22FDE4BC80060AA2D /* MidiRouter.swift */; };
 		B5B69A27C60966F4CD7C9469 /* DeviceProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100122FF0000000000012 /* DeviceProfiles.swift */; };
 		BC1A4921B00A8DD112A085DA /* Platform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92137DC1A334FD88FF9356B1 /* Platform.swift */; };
@@ -61,6 +62,7 @@
 		CB702C2BCF38D9ECF9C48486 /* SplashScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17E24B5EECD649B0D8B5B840 /* SplashScreenView.swift */; };
 		CEED9649AD36414120460EB7 /* WaveformView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C62FDE4BC80060AA2D /* WaveformView.swift */; };
 		D32AD7234348DDA896FBC1A9 /* LfoKernel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC80E7E6D3E62D1A18375A1 /* LfoKernel.swift */; };
+		D3E4785870C45826251E4FA0 /* SharedAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A58B33D3B40234A4CC713670 /* SharedAssets.xcassets */; };
 		D82A189B1262BF7AE4302943 /* DeviceProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100122FF0000000000012 /* DeviceProfiles.swift */; };
 		D98358E230D6578FD62D741A /* LfoPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20555336D01B644258646802 /* LfoPanelView.swift */; };
 		E067955965FDABB8A44EBAC9 /* LfoParamNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A5390D540617521A26355D2 /* LfoParamNames.swift */; };
@@ -188,6 +190,7 @@
 		975ABF69418ED8B90B0903E0 /* OP1LFOHeroMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OP1LFOHeroMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		99A90988E80146426F8F6712 /* AppRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppRootView.swift; sourceTree = "<group>"; };
 		A4340FE45C6E444F836B11B0 /* AudioUnitViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioUnitViewController.swift; sourceTree = "<group>"; };
+		A58B33D3B40234A4CC713670 /* SharedAssets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = SharedAssets.xcassets; sourceTree = "<group>"; };
 		A74B6A82E675926D2D5D4B64 /* OP1LFOHeroAudioUnit.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OP1LFOHeroAudioUnit.swift; sourceTree = "<group>"; };
 		ABC80E7E6D3E62D1A18375A1 /* LfoKernel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LfoKernel.swift; sourceTree = "<group>"; };
 		B4F7C189ABEFF0333CC7FD23 /* LfoRenderCoreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LfoRenderCoreTests.swift; path = Tests/LfoRenderCoreTests.swift; sourceTree = "<group>"; };
@@ -359,6 +362,7 @@
 				F3D1000B2FF000000000000B /* Tests */,
 				B875F460A542B86A75A6DB2D /* AUExtension */,
 				5198E364FE0C62E750813B25 /* MacApp */,
+				A58B33D3B40234A4CC713670 /* SharedAssets.xcassets */,
 			);
 			sourceTree = "<group>";
 		};
@@ -622,6 +626,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				351886757C2B7BBF5C855400 /* Assets.xcassets in Resources */,
+				D3E4785870C45826251E4FA0 /* SharedAssets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -638,6 +643,7 @@
 			files = (
 				F3BF244C2FE3A926009FFE84 /* PrivacyInfo.xcprivacy in Resources */,
 				F33102832FE07989008CF623 /* Assets.xcassets in Resources */,
+				A92876ADFFC4F9C48DFA14AE /* SharedAssets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

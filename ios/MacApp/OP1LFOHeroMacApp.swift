@@ -29,6 +29,7 @@ struct OP1LFOHeroMacApp: App {
                 // Landscape-shaped, never smaller than the layout can fit (tuned in A2).
                 .frame(minWidth: 1000, idealWidth: 1280, minHeight: 640, idealHeight: 800)
         }
+        .commands { AppCommands(app: appState) }
 
         Window("op1 lfo hero - logic pro setup", id: "instructions") {
             InstructionsView()
@@ -38,6 +39,37 @@ struct OP1LFOHeroMacApp: App {
         Window("op1 lfo hero - plug-in preview", id: "panel") {
             PanelPreviewView()
         }
+    }
+}
+
+/// The Mac menus: settings where every Mac app has them (⌘,), and the help sheet, the Logic
+/// setup steps and the plug-in preview under Help. On iOS the same sheets open from the panel's
+/// buttons.
+private struct AppCommands: Commands {
+    @ObservedObject var app: AppState
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("settings…") { show { app.showSettings = true } }
+                .keyboardShortcut(",")
+        }
+        CommandGroup(replacing: .help) {
+            Button("op1 lfo hero help") { show { app.showHelp = true } }
+                .keyboardShortcut("?")
+            Divider()
+            Button("use it in logic pro…") { openWindow(id: "instructions") }
+            Button("preview the plug-in") { openWindow(id: "panel") }
+        }
+    }
+
+    /// Bring the main window back (it may have been closed), then open the sheet in it. One
+    /// sheet at a time: the other closes first.
+    private func show(_ open: () -> Void) {
+        openWindow(id: "main")
+        app.showHelp = false
+        app.showSettings = false
+        open()
     }
 }
 
