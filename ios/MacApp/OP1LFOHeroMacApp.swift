@@ -6,8 +6,16 @@ import SwiftUI
 struct OP1LFOHeroMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    init() {
+        // Always open on the instructions. With window restoration on, quitting with only the
+        // preview open brought back only the preview, and the instructions could not be found.
+        UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
+    }
+
     var body: some Scene {
-        WindowGroup("op1 lfo hero") {
+        // A single window (not a group), so it is listed in the Window menu and ⌘N can't make
+        // copies of it. As the first scene it is the one that opens at launch.
+        Window("op1 lfo hero", id: "instructions") {
             InstructionsView()
         }
         .windowResizability(.contentSize)
