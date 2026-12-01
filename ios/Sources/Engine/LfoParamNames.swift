@@ -7,9 +7,14 @@ enum LfoParamNames {
     static let devices = LfoParamTable.devices.map { $0.id }      // "op1", "tx6", "tp7"
     static let tracks = ["m", "1", "2", "3", "4", "5", "6"]
     static let waves = LfoWave.allCases.map { $0.rawValue }
-    static let clockModes = ["follow host", "fixed bpm"]
+    /// By `LfoClockSettings.Choice`.
+    static let clockModes = ["project", "fixed", "multiplier"]
+    /// The fixed time signature's beat unit, by `LfoParamAddress.fixedUnit`. Append only.
+    static let fixedUnits = ["2", "4", "8", "16"]
     static let whenStopped = ["silent", "free-run"]
-    static let onStop = ["hold", "return to rest"]
+    /// hold: send nothing. reset: each parameter's neutral value (bend centred, flat EQ,
+    /// sustain off) where it has one, else the LFO's center.
+    static let onStop = ["hold", "reset"]
     static let modes = ["loop", "one-shot on play", "one-shot on note"]
 
     /// Rate labels as the app shows them on chips: 8…1 for tempo-synced, f1…f17 for free.
@@ -53,17 +58,15 @@ enum LfoFactoryPresets {
     }
     struct Preset {
         let name: String
-        /// Index into LfoClockSettings.ratios. Every factory preset follows the project's bars.
-        var ratio: Int = LfoClockSettings.projectIndex
-        let slots: [Slot]
+        let slots: [Slot]   // every factory preset keeps the default clock: project
     }
 
     static let all: [Preset] = [
         // The three LFOs of the reference screen the plug-in was built against (which ran at
         // 130 bpm × 2/3; the preset follows the project instead).
         Preset(name: "screenshot", slots: [
-            Slot(param: "par 1", track: 1, rate: 7, center: 85, depth: 15),
-            Slot(param: "par 3", track: 1, rate: 7, center: 85, depth: 15, invert: true),
+            Slot(param: "par 1", track: 1, rate: 7, center: 84, depth: 15),
+            Slot(param: "par 3", track: 1, rate: 7, center: 84, depth: 15, invert: true),
             Slot(param: "par 2", track: 1, rate: 7, center: 35, depth: 20, invert: true),
         ]),
         // Volume on every track, a quarter cycle apart.
@@ -86,7 +89,6 @@ enum LfoFactoryPresets {
         var v: [UInt64: Float] = [:]
         for a in 0..<LfoParamAddress.count { v[UInt64(a)] = LfoParamDefaults.value(UInt64(a)) }
         v[LfoParamAddress.device] = 0
-        v[LfoParamAddress.clockRatio] = Float(preset.ratio)
         let op1 = DeviceProfile.op1Field.params
         typealias F = LfoParamAddress.Slot
         for i in 0..<LfoKernel.capacity {
@@ -103,5 +105,26 @@ enum LfoFactoryPresets {
             v[a(F.invert)] = s.invert ? 1 : 0
         }
         return v
+    }
+}
+
+// MARK: - Saved-state migration
+
+/// Converts parameter values saved by an older version of the plug-in (`op1lfohero.version` in
+/// its full state). Version 1, before release, had a two-way clock mode (follow host / fixed bpm)
+/// and kept "follow project" inside the ratio list, which was in this order:
+/// × 1/2, × 2/3, × 3/4, × 1, × 4/3, × 3/2, × 2, follow project, × 1/4, × 4.
+enum LfoStateMigration {
+    static let currentVersion = 2
+
+    private static let v1Ratios: [Double] = [1.0 / 2, 2.0 / 3, 3.0 / 4, 1, 4.0 / 3, 3.0 / 2, 2, 0, 1.0 / 4, 4]
+
+    /// Version 1's clock mode and ratio index → version 2's clock choice and ratio index.
+    static func clockFromV1(mode: Float, ratio: Float) -> (choice: Float, ratio: Float) {
+        let old = v1Ratios[min(max(Int(ratio.rounded()), 0), v1Ratios.count - 1)]
+        let index = LfoClockSettings.ratios.firstIndex { abs($0.value - old) < 1e-9 }
+            ?? LfoClockSettings.defaultRatioIndex
+        let choice: LfoClockSettings.Choice = mode >= 0.5 ? .fixed : (old == 0 ? .project : .multiplier)
+        return (Float(choice.rawValue), Float(index))
     }
 }

@@ -54,7 +54,7 @@ final class LfoPreviewSource: LfoPanelSource {
     func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
     var panelStatus: LfoPanelStatus {
         LfoPanelStatus(alert: snapshot().running ? nil : "stopped: press play in your host",
-                       detail: "preview · host 130.00 bpm · no midi out")
+                       detail: "preview (no midi out)")
     }
 }
 
@@ -98,6 +98,7 @@ enum PanelSnapshot {
         }
         if let k = args.firstIndex(of: "--ratio"), k + 1 < args.count,
            let i = LfoClockSettings.ratios.firstIndex(where: { $0.label == args[k + 1] }) {
+            source.set(LfoParamAddress.clockMode, Float(LfoClockSettings.Choice.multiplier.rawValue), .value)
             source.set(LfoParamAddress.clockRatio, Float(i), .value)
         }
         // `--set <address>=<value>`, repeatable: any parameter, e.g. the longest menu choices.

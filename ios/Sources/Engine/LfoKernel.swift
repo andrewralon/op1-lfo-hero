@@ -261,19 +261,29 @@ struct LfoClockSettings: Equatable {
     /// (4, 8, 16 beats) then land on the host's bar lines.
     var perBar = false
     var fixedBpm: Double = 120
+    /// In `.fixedBpm`, its own time signature, in quarter notes as the host's is: 6/8 → 3 and
+    /// 0.5. Four LFO beats fit each of its bars, as `perBar` does for the host's, so rates are
+    /// whole bars here too. 4/4 (the default) is the plain fixed tempo.
+    var fixedBeatsPerBar: Double = 4
+    var fixedMeterBeat: Double = 1
     var whenStopped: WhenStopped = .silent
     var onStop: OnStop = .hold
 
-    /// The ratios offered by the plug-in's clock-ratio parameter, in menu order. **Append only:**
-    /// a saved project stores the index. Value 0 is not a ratio: it means `perBar`, shown as
-    /// "follow project" (rates are then whole bars of the host's time signature: the default).
+    /// The plug-in's lfo clock parameter (`LfoParamAddress.clockMode`), as the panel shows it:
+    /// - project: the host's tempo, four LFO beats to each of its bars (`perBar`);
+    /// - fixed: a tempo and time signature of its own;
+    /// - multiplier: the host's tempo × `ratios`, rates in beats.
+    enum Choice: Int { case project = 0, fixed = 1, multiplier = 2 }
+
+    /// The multiplier parameter's values, in value order. **Frozen** from the first release: a
+    /// saved project stores the index, so new ratios go at the end. (Version 1 states, saved
+    /// before release, used another order; `LfoStateMigration` converts them.)
     static let ratios: [(label: String, value: Double)] = [
-        ("× 1/2", 1.0 / 2), ("× 2/3", 2.0 / 3), ("× 3/4", 3.0 / 4), ("× 1", 1),
-        ("× 4/3", 4.0 / 3), ("× 3/2", 3.0 / 2), ("× 2", 2),
-        ("follow project", 0),
+        ("× 1/4", 1.0 / 4), ("× 1/2", 1.0 / 2), ("× 2/3", 2.0 / 3), ("× 3/4", 3.0 / 4), ("× 1", 1),
+        ("× 4/3", 4.0 / 3), ("× 3/2", 3.0 / 2), ("× 2", 2), ("× 4", 4),
     ]
-    /// The `ratios` index of "follow project".
-    static let projectIndex = 7
+    /// × 1: what a multiplier starts at.
+    static let defaultRatioIndex = 4
 }
 
 // MARK: - Events
@@ -519,7 +529,7 @@ struct LfoKernel: ~Copyable {
         let bpm: Double
         switch clock.mode {
         case .followHost: bpm = hostTempo * hostRatio
-        case .fixedBpm:   bpm = clock.fixedBpm
+        case .fixedBpm:   bpm = clock.fixedBpm * fixedRatio
         }
         // TempoLimits.min ... 2 × TempoLimits.max, as literals: reading the `static let`s is an
         // opaque call that `@_noLocks` rejects. LfoKernelHostSyncTests pins them to TempoLimits.
@@ -529,10 +539,17 @@ struct LfoKernel: ~Copyable {
     /// LFO beats per host beat, in `.followHost` (before `lfoBpm`'s clamp).
     var hostRatio: Double { clock.perBar ? 4 / beatsPerBar : clock.ratio }
 
-    /// The host's bar and the meter's beat, in LFO beats, for drawing a grid; 0 when the LFO
-    /// clock does not follow the host (a fixed bpm has no relation to its bars).
-    var barLfoBeats: Double { clock.mode == .followHost ? beatsPerBar * hostRatio : 0 }
-    var meterBeatLfoBeats: Double { clock.mode == .followHost ? meterBeat * hostRatio : 0 }
+    /// LFO beats per beat of the fixed tempo, in `.fixedBpm`: four to each of its bars.
+    var fixedRatio: Double { clock.fixedBeatsPerBar > 0 ? 4 / clock.fixedBeatsPerBar : 1 }
+
+    /// The bar and the meter's beat, in LFO beats, for drawing a grid: the host's when following
+    /// it, otherwise the fixed time signature's.
+    var barLfoBeats: Double {
+        clock.mode == .followHost ? beatsPerBar * hostRatio : clock.fixedBeatsPerBar * fixedRatio
+    }
+    var meterBeatLfoBeats: Double {
+        clock.mode == .followHost ? meterBeat * hostRatio : clock.fixedMeterBeat * fixedRatio
+    }
 
     /// Render one buffer: map the host's beat range onto LFO-clock ticks and evaluate each one
     /// at its sample offset. Real-time safe — no locks, no allocation.
@@ -625,11 +642,15 @@ struct LfoKernel: ~Copyable {
 /// every saved Logic project that uses the plug-in.
 enum LfoParamAddress {
     static let device: UInt64      = 0   // index into LfoParamTable.devices
-    static let clockMode: UInt64   = 1   // LfoClockSettings.Mode
-    static let clockRatio: UInt64  = 2   // index into LfoClockSettings.ratios
+    static let clockMode: UInt64   = 1   // LfoClockSettings.Choice (state version 2)
+    static let clockRatio: UInt64  = 2   // index into LfoClockSettings.ratios (state version 2)
     static let fixedBpm: UInt64    = 3
     static let whenStopped: UInt64 = 4   // LfoClockSettings.WhenStopped
     static let onStop: UInt64      = 5   // LfoClockSettings.OnStop
+    /// The fixed tempo's time signature: beats per bar (1-16), and the beat unit as an index
+    /// into `LfoParamNames.fixedUnits` (2, 4, 8, 16).
+    static let fixedBeats: UInt64  = 6
+    static let fixedUnit: UInt64   = 7
 
     static let slotBase: UInt64   = 100
     static let slotStride: UInt64 = 20
@@ -821,8 +842,8 @@ struct LfoParamTable: ~Copyable {
 
 // MARK: - Defaults
 
-/// The plug-in's factory state: the reference screenshot — OP-1 track 1, `p1` sine 85±15,
-/// `p3` inverted 85±15, `p2` inverted 35±20, all rate "2" (8 beats), LFO clock = host × 2/3.
+/// The plug-in's factory state: the reference screenshot — OP-1 track 1, `p1` sine 84±15,
+/// `p3` inverted 84±15, `p2` inverted 35±20, all rate "2", LFO clock = project.
 enum LfoParamDefaults {
     /// A new slot on the TX-6 / TP-7 starts on that device's first parameter an LFO can drive
     /// on track 1.
@@ -833,11 +854,13 @@ enum LfoParamDefaults {
     static func value(_ address: UInt64) -> Float {
         switch address {
         case LfoParamAddress.device:      return 0          // op1
-        case LfoParamAddress.clockMode:   return 0          // follow host
-        case LfoParamAddress.clockRatio:  return 7          // follow project (LfoClockSettings.projectIndex)
+        case LfoParamAddress.clockMode:   return 0          // project (LfoClockSettings.Choice)
+        case LfoParamAddress.clockRatio:  return Float(LfoClockSettings.defaultRatioIndex)   // × 1
         case LfoParamAddress.fixedBpm:    return 120
         case LfoParamAddress.whenStopped: return 0          // silent
         case LfoParamAddress.onStop:      return 0          // hold
+        case LfoParamAddress.fixedBeats:  return 4          // 4/4
+        case LfoParamAddress.fixedUnit:   return 1
         default: break
         }
         guard address >= LfoParamAddress.slotBase,
@@ -850,8 +873,8 @@ enum LfoParamDefaults {
         let index = { (id: String) in Float(op1.firstIndex { $0.id == id } ?? 0) }
         // (on, param, center, depth, invert) per slot; the rest share track 1, sine, rate "2".
         let preset: [(Float, Float, Float, Float, Float)] = [
-            (1, index("par 1"), 85, 15, 0),
-            (1, index("par 3"), 85, 15, 1),
+            (1, index("par 1"), 84, 15, 0),   // 84 + 15 = 99: the top of the range, never past it
+            (1, index("par 3"), 84, 15, 1),
             (1, index("par 2"), 35, 20, 1),
             (0, index("par 4"), 50, 20, 0),
             (0, index("fx 1"), 50, 20, 0),
@@ -1141,11 +1164,17 @@ struct LfoRenderCore: ~Copyable {
     private mutating func rebuild() {
         if globalsDirty {
             globalsDirty = false
-            kernel.clock.mode = flag(LfoParamAddress.clockMode) ? .fixedBpm : .followHost
-            let ratio = table.ratio(index(LfoParamAddress.clockRatio))
-            kernel.clock.perBar = ratio == 0
-            kernel.clock.ratio = ratio == 0 ? 1 : ratio
+            // LfoClockSettings.Choice, as literals (an enum's init is an opaque call here).
+            let choice = index(LfoParamAddress.clockMode)
+            kernel.clock.mode = choice == 1 ? .fixedBpm : .followHost
+            kernel.clock.perBar = choice != 1 && choice != 2
+            kernel.clock.ratio = table.ratio(index(LfoParamAddress.clockRatio))
             kernel.clock.fixedBpm = Double(raw[Int(LfoParamAddress.fixedBpm)])
+            // n/d in quarter notes: n × 4/d beats to the bar, each 4/d long (d = 2, 4, 8, 16).
+            let beats = Double(min(max(index(LfoParamAddress.fixedBeats), 1), 16))
+            let unit = Double(2 << min(max(index(LfoParamAddress.fixedUnit), 0), 3))
+            kernel.clock.fixedBeatsPerBar = beats * 4 / unit
+            kernel.clock.fixedMeterBeat = 4 / unit
             kernel.clock.onStop = flag(LfoParamAddress.onStop) ? .returnToRest : .hold
         }
         // Without host transport, free-run regardless of the setting.
