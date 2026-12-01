@@ -199,9 +199,17 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
     // MARK: State
 
     /// The parameters by address, plus a schema version. Addresses are frozen (LfoParamAddress).
+    ///
+    /// Without the base class's own copy of the parameters (`data`): it is serialised by the
+    /// parameter tree's *layout*, and restoring it into a tree laid out differently (a parameter
+    /// moved into a group) throws inside `AUAudioUnit.setFullState`, which crashed the plug-in on
+    /// opening a saved Logic project. The values are all in `op1lfohero.params`, by address.
+    private static let baseParameterData = "data"
+
     public override var fullState: [String: Any]? {
         get {
             var state = super.fullState ?? [:]
+            state[Self.baseParameterData] = nil
             var params: [String: NSNumber] = [:]
             for p in tree.allParameters { params[String(p.address)] = NSNumber(value: p.value) }
             state["op1lfohero.version"] = LfoStateMigration.currentVersion
@@ -209,7 +217,10 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             return state
         }
         set {
-            super.fullState = newValue
+            // Strip `data` (above): states saved before this fix still carry it.
+            var base = newValue
+            base?[Self.baseParameterData] = nil
+            super.fullState = base
             guard let params = newValue?["op1lfohero.params"] as? [String: Any] else { return }
             var values: [UInt64: Float] = [:]
             for (key, value) in params {
