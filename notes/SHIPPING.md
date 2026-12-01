@@ -30,8 +30,13 @@ the final UI.
       a minor bump, a fix-only release is a patch.
 
 ## 2. Version numbers
-- [ ] `MARKETING_VERSION` in `ios/op1-lfo-hero.xcodeproj/project.pbxproj` — **two places** (Debug and
-      Release). The help sheet's version label reads it.
+- [ ] `MARKETING_VERSION` in `ios/op1-lfo-hero.xcodeproj/project.pbxproj`: **every target, Debug and
+      Release** (the iOS app, the iOS plug-in, the Mac app, the Mac plug-in: eight places). **iOS and
+      Mac always carry the same version** (decided 2026-12-01; both went to 1.2.0 together), and an
+      extension must match its app. The help sheet's version label reads it. `grep MARKETING_VERSION`
+      in the project file should show one value only.
+- [ ] The plug-in's `version` integer in `ios/AUExtension/Info.plist` (`major << 16 | minor << 8 |
+      patch`; 1.2.0 = 66048). Both plug-ins share that file, so it follows the same version.
 - [ ] Do **not** bump `CURRENT_PROJECT_VERSION`. The `beta` and `release` lanes ask App Store Connect
       for the last build and pass the next number as an xcarg, so the local value cannot drift.
 
@@ -116,15 +121,18 @@ git worktree does not have it: load it from the main checkout without printing i
 
 ## 8. Mac app and plug-in
 The Mac app (`OP1LFOHeroMac`, the container for the Logic plug-in) shares the iOS app's App Store
-record: same bundle ID, one purchase (universal purchase). It still has its **own** version, build
-numbers, TestFlight builds, screenshots, description and review, so it can ship on its own
-schedule. `CLAUDE.md` ("Audio Unit plug-in") has the build, `auval` and Logic details.
+record: same bundle ID, one purchase (universal purchase). App Store Connect keeps a separate
+macOS version, build numbers, TestFlight builds, screenshots, description and review, but the
+**version number is always the same as iOS's** (section 2): when one platform ships, the other
+ships the same version, even with no changes of its own. `CLAUDE.md` ("Audio Unit plug-in") has the build, `auval` and Logic details.
 
 ### Once, before the first Mac release
-- [ ] Developer portal: register the iOS extension's App ID `com.andrewralon.op1-lfo-hero.au`, then
+- [x] Developer portal: register the iOS extension's App ID `com.andrewralon.op1-lfo-hero.au`, then
       `cd ios && fastlane ios certs` (not read-only) so `match` creates its profiles. **The next iOS
       release needs this too**: the iOS app now embeds the extension, and `fastlane ios beta` runs
       `match` read-only. (The Mac targets sign automatically; Xcode creates their profiles.)
+      Done 2026-12-01: registered through the App Store Connect API (platform universal, no
+      capabilities), and the `.au` development and App Store profiles are in match.
 - [ ] App Store Connect → the app → add the **macOS** platform to the existing record.
 - [ ] Pricing and Availability: turn off "iPhone and iPad apps on Apple silicon Macs", so a Mac
       never gets the iPad build (a second copy of the same plug-in codes) next to the Mac one.
@@ -132,10 +140,8 @@ schedule. `CLAUDE.md` ("Audio Unit plug-in") has the build, `auval` and Logic de
       branch but untested on the iPad (`notes/PLANS.md` 2.7, 3.1, 3.3).
 
 ### Every Mac release
-- [ ] `MARKETING_VERSION` of `OP1LFOHeroMac` **and** `OP1LFOHeroMacAU`, Debug and Release (four
-      places). The app and its extension must have the same version; the build number comes from
-      the lane, as on iOS.
-- [ ] Bump the `version` integer in `ios/AUExtension/Info.plist` (`major << 16 | minor << 8 | patch`).
+- [ ] The version numbers in section 2 (all targets, the same as iOS, plus the plug-in's `version`
+      integer). The build number comes from the lane, as on iOS.
 - [ ] Nothing frozen changed: component codes, parameter addresses and identifiers, preset order
       (`CLAUDE.md`, "Frozen at the first public release"). If a value's meaning changed, it has a
       migration in `fullState`.

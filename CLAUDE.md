@@ -88,8 +88,11 @@ group) throws inside `setFullState`, which showed in Logic as a blank plug-in wi
 tree's grouping and order are free to change; addresses, identifiers and value meanings are not.
 
 The `version` integer in the `AudioComponents` entry is `major << 16 | minor << 8 | patch`
-(`65536` = 1.0.0). Bump it with every Mac release: hosts cache a plug-in's description and use the
+(`66048` = 1.2.0). Bump it with every release: hosts cache a plug-in's description and use the
 version to notice an update.
+
+**iOS and Mac always carry the same version number** (`MARKETING_VERSION` in every target, Debug
+and Release, and this integer). Decided 2026-12-01, starting at 1.2.0; see `notes/SHIPPING.md`.
 
 ### The render path is real-time
 
@@ -170,7 +173,7 @@ prints (`wrote <path>`). Copy the result to `/tmp/claude-ss/` with the other scr
 
 `cd ios && fastlane mac beta` builds the Mac app with its plug-in and uploads it to TestFlight
 (automatic signing with the App Store Connect key; the iOS lanes keep using `match`). The Mac app
-has its own `MARKETING_VERSION` and build numbers. The steps are in `notes/SHIPPING.md` ("Mac app
+has its own build numbers, but always the iOS app's version. The steps are in `notes/SHIPPING.md` ("Mac app
 and plug-in").
 
 ## Python desktop app (`src/`)

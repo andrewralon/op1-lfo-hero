@@ -22,7 +22,7 @@
 					<key>description</key>
 					<string>op1 lfo hero</string>
 					<key>version</key>
-					<integer>65536</integer>
+					<integer>66048</integer>
 					<key>factoryFunction</key>
 					<string>$(PRODUCT_MODULE_NAME).AudioUnitViewController</string>
 					<key>sandboxSafe</key>
