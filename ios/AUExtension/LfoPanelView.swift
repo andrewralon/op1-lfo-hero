@@ -324,23 +324,135 @@ private struct PanelHeader: View {
     }
 }
 
+/// The fixed tempo, as a number box between − and + buttons. A slider made a whole bpm hard to
+/// hit (20-440 in under 100 pt is over 4 bpm a point) and took no keys. Here:
+/// - drag the box up or right to raise it, about 1 bpm for every 3 pt;
+/// - click it to type a tempo (return or clicking away sets it, escape cancels); while typing,
+///   up and down arrows step by 1, or by 10 with shift;
+/// - − and + step by 1 and repeat while held.
+/// A drag is one touch…release, and every other change is a discrete touch-value-release, so a
+/// host in Touch or Latch mode records each of them.
 private struct FixedBpmField: View {
     @ObservedObject var model: LfoPanelModel
     @Environment(\.panelMetrics) private var m
+    @State private var dragStart: Float?
+    @State private var editing = false
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private let a = LfoParamAddress.fixedBpm
+    private static let pointsPerBpm: CGFloat = 3
+    private var bpm: Float { model.values[Int(a)].rounded() }
 
     var body: some View {
-        let a = LfoParamAddress.fixedBpm
         HStack(spacing: m.gap * 0.5) {
-            Slider(value: Binding(get: { Double(model.values[Int(a)]) },
-                                  set: { model.set(a, Float($0.rounded())) }),
-                   in: TempoLimits.min...TempoLimits.max,
-                   onEditingChanged: { model.set(a, model.values[Int(a)], $0 ? .touch : .release) })
-                .controlSize(.small)
-                .frame(width: m.w * 0.12)
-            Text(String(format: "%.0f", model.values[Int(a)]))
-                .font(.system(size: m.font, design: .monospaced))
-                .frame(width: m.valueW, alignment: .trailing)
+            stepButton("minus", by: -1)
+            box
+            stepButton("plus", by: 1)
         }
+    }
+
+    @ViewBuilder private var box: some View {
+        Group {
+            if editing {
+                TextField("", text: $text)
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.center)
+                    .focused($focused)
+                    .onSubmit(commit)
+                    .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                        let step: Float = press.modifiers.contains(.shift) ? 10 : 1
+                        let base = Float(text.trimmingCharacters(in: .whitespaces)) ?? bpm
+                        let v = Self.clamp(base.rounded() + (press.key == .upArrow ? step : -step))
+                        text = String(Int(v))
+                        model.choose(a, Int(v))
+                        return .handled
+                    }
+                    .onKeyPress(.escape) {
+                        editing = false
+                        return .handled
+                    }
+                    .onChange(of: focused) { _, isFocused in
+                        if !isFocused { commit() }
+                    }
+                    .onAppear { Task { focused = true } }
+            } else {
+                Text(String(Int(bpm)))
+                    .contentShape(Rectangle())
+                    .gesture(drag)
+                    .onTapGesture {
+                        text = String(Int(bpm))
+                        editing = true
+                    }
+            }
+        }
+        .font(.system(size: m.font, design: .monospaced))
+        .foregroundStyle(dragStart != nil || editing ? C.green : C.text)
+        .frame(width: m.font * 2.6, height: m.fieldH)
+        .background(C.bg3)
+        .clipShape(RoundedRectangle(cornerRadius: m.corner))
+        .overlay(RoundedRectangle(cornerRadius: m.corner)
+            .stroke(dragStart != nil || editing ? C.green.opacity(0.6) : C.dim, lineWidth: 1))
+        .help("drag up or down, or click to type")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("fixed bpm")
+        .accessibilityValue("\(Int(bpm)) bpm")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: nudge(1)
+            case .decrement: nudge(-1)
+            @unknown default: break
+            }
+        }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { g in
+                let start = dragStart ?? bpm
+                if dragStart == nil {
+                    dragStart = start
+                    model.set(a, start, .touch)
+                }
+                let steps = ((g.translation.width - g.translation.height) / Self.pointsPerBpm).rounded()
+                let v = Self.clamp(start + Float(steps))
+                if v != bpm { model.set(a, v) }
+            }
+            .onEnded { _ in
+                model.set(a, bpm, .release)
+                dragStart = nil
+            }
+    }
+
+    private func stepButton(_ symbol: String, by delta: Float) -> some View {
+        Button { nudge(delta) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: m.small * 0.8, weight: .semibold))
+                .foregroundStyle(C.text)
+                .frame(width: m.fieldH, height: m.fieldH)
+                .background(C.bg3)
+                .clipShape(RoundedRectangle(cornerRadius: m.corner))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .accessibilityLabel(delta > 0 ? "faster" : "slower")
+    }
+
+    private func nudge(_ delta: Float) {
+        model.choose(a, Int(Self.clamp(bpm + delta)))
+    }
+
+    private func commit() {
+        guard editing else { return }
+        editing = false
+        if let typed = Float(text.trimmingCharacters(in: .whitespaces)) {
+            model.choose(a, Int(Self.clamp(typed.rounded())))
+        }
+    }
+
+    private static func clamp(_ v: Float) -> Float {
+        Float(min(max(Double(v), TempoLimits.min), TempoLimits.max))
     }
 }
 

@@ -47,21 +47,34 @@ private struct InstructionsView: View {
             Text("op1 lfo hero").font(.title2.bold())
             Text("the plug-in is installed. you can close this window.")
                 .foregroundStyle(.secondary)
+                .wraps()
             Divider()
             Text("in logic pro:").font(.headline)
             ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
-                Text("\(i + 1). \(step)")
+                // The number hangs in its own column so wrapped lines line up with the text.
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(i + 1).").monospacedDigit().frame(width: 18, alignment: .trailing)
+                    Text(step).wraps()
+                }
             }
             Text("if it is not listed: logic pro → settings → plug-in manager → reset & rescan selection.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .wraps()
             Divider()
             Button("preview the plug-in's panel") { openWindow(id: "panel") }
             Text("the preview runs the real lfo engine at 130 bpm, but sends no midi.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .wraps()
         }
         .padding(24)
-        .frame(width: 460, alignment: .leading)
+        .frame(width: 540, alignment: .leading)
     }
+}
+
+private extension View {
+    /// Wrap onto as many lines as the text needs. Without this, a window sized to its content
+    /// gives each line one line's height and truncates it with "…".
+    func wraps() -> some View { fixedSize(horizontal: false, vertical: true) }
 }
