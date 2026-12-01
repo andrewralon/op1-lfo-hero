@@ -41,6 +41,8 @@ final class LfoPanelModel: ObservableObject {
     weak var source: LfoPanelSource? { didSet { refresh() } }
     @Published private(set) var values: [Float]
     @Published var selected = 0
+    /// Redraws the live parts (waveform, tempo, status) 30 times a second.
+    let ticker = PanelTicker()
     private var timer: Timer?
 
     typealias F = LfoParamAddress.Slot
@@ -52,14 +54,20 @@ final class LfoPanelModel: ObservableObject {
     func start() {
         guard timer == nil else { return }
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
+        // In the common run-loop modes, so it keeps polling while a menu is open or a slider is
+        // dragged (the run loop is then in its tracking mode, where a default timer waits).
+        let t = Timer(timeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        ticker.start()
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        ticker.stop()
     }
 
     func refresh() {
@@ -343,7 +351,7 @@ private struct LiveBpm: View {
     @Environment(\.panelMetrics) private var m
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        Ticked(ticker: model.ticker) {
             let snap = model.source?.snapshot()
             let text: String = {
                 guard let snap else { return "— bpm" }
@@ -405,7 +413,7 @@ private struct LiveWaveform: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+        Ticked(ticker: model.ticker) {
             let snap = model.source?.snapshot()
                 ?? LfoDisplaySnapshot(lfoBeat: 0, lfoBpm: 0, running: false, levels: [])
             let slots = (0..<LfoKernel.capacity).map { model.slot($0) }
@@ -612,7 +620,7 @@ private struct SlotEditor: View {
                         }
                         // A fixed width, so the mode column does not move as the rate changes.
                         // Polled: the host's bar length can change without any parameter moving.
-                        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                        Ticked(ticker: model.ticker) {
                             Text(s.rateMeaning(barBeats: model.source?.snapshot().barBeats ?? 0))
                                 .font(.system(size: m.small, design: .monospaced))
                                 .foregroundStyle(labelColor)
@@ -674,7 +682,7 @@ private struct PanelFooter: View {
                 }
             }
             Spacer(minLength: m.gap)
-            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            Ticked(ticker: model.ticker) {
                 // The alert used to sit on the waveform, where the curves hid it.
                 let st = model.source?.panelStatus ?? LfoPanelStatus(alert: nil, detail: "starting…")
                 let alert = st.alert.map { Text($0).foregroundColor(C.yellow) } ?? Text("")
@@ -808,6 +816,40 @@ private struct TrackButton: View {
 }
 
 // MARK: - Value controls
+
+/// The clock for everything on the panel that moves on its own. SwiftUI's `TimelineView` and a
+/// default-mode `Timer` both stop while a menu is open or a slider is dragged (the run loop is
+/// in its tracking mode), and the waveform froze; a timer in the common modes keeps firing.
+@MainActor
+final class PanelTicker: ObservableObject {
+    @Published private(set) var frame = 0
+    private var timer: Timer?
+
+    func start() {
+        guard timer == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.frame &+= 1 }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+/// Redraws `content` on every tick, and only `content`: the rest of the panel is not touched.
+private struct Ticked<Content: View>: View {
+    @ObservedObject var ticker: PanelTicker
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let _ = ticker.frame
+        content()
+    }
+}
 
 /// One numeric parameter as the panel edits it.
 private struct ValueSpec {

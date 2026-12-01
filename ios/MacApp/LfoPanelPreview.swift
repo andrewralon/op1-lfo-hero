@@ -21,9 +21,13 @@ final class LfoPreviewSource: LfoPanelSource {
         core.initialize(to: LfoRenderCore())
         core.pointee.hostHasTransport = true
         guard running else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: Double(frames) / sampleRate, repeats: true) { [weak self] _ in
+        // The common run-loop modes, as a host's audio thread would: the engine keeps running
+        // while a menu is open or a slider is dragged.
+        let t = Timer(timeInterval: Double(frames) / sampleRate, repeats: true) { [weak self] _ in
             self?.renderBuffer()
         }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     deinit {
