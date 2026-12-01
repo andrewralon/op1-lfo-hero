@@ -15,12 +15,12 @@ struct OP1LFOHeroMacApp: App {
     var body: some Scene {
         // A single window (not a group), so it is listed in the Window menu and ⌘N can't make
         // copies of it. As the first scene it is the one that opens at launch.
-        Window("op1 lfo hero", id: "instructions") {
+        Window("op1 lfo hero - setup", id: "instructions") {
             InstructionsView()
         }
         .windowResizability(.contentSize)
 
-        Window("op1 lfo hero panel preview", id: "panel") {
+        Window("op1 lfo hero - preview", id: "panel") {
             PanelPreviewView()
         }
     }
@@ -40,21 +40,23 @@ private struct InstructionsView: View {
     // an external MIDI track has no MIDI FX slot, and the white box at the top of a strip is
     // the patch Setting menu, not the instrument slot. The window keeps the steps short; those
     // traps are explained on the support page (docs/support.html).
+    // Markdown: the bold is what to look for on screen. No full stops: each step is a short
+    // instruction, not a sentence.
     private let steps = [
-        "connect your op-1 field, tx-6 or tp-7 by usb.",
-        "first time: quit and reopen logic pro to load the plug-in.",
-        "create a software instrument track.",
-        "show its channel strip: press i for the inspector or x for the mixer.",
-        "click the instrument slot and choose utility → external instrument → stereo.",
-        "in the external instrument window, set midi destination to your device and midi channel to all.",
-        "on the channel strip, click the midi fx slot and choose audio units → andrew ralon → op1 lfo hero.",
-        "edit the lfos in the plug-in window. press play to send them to your device.",
+        "connect your device via **usb-c**: op-1 field, tx-6 or tp-7",
+        "first time: **quit and reopen logic pro** to load the plug-in",
+        "create a **software instrument** track",
+        "show its channel strip: press **i** for the inspector or **x** for the mixer",
+        "click the **instrument** slot and choose **utility → external instrument → stereo**",
+        "in the external instrument window, set **midi destination** to your device and **midi channel** to **all**",
+        "on the channel strip, click the **midi fx** slot and choose **audio units → andrew\u{00A0}ralon → op1\u{00A0}lfo\u{00A0}hero**",   // names never split
+        "edit lfos in the plug-in and press **play** to send to your device",
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("op1 lfo hero").font(.title2.bold())
-            Text("the plug-in is installed. you can close this window.")
+            Text("the plug-in is installed. you may close this window.")
                 .foregroundStyle(.secondary)
                 .wraps()
             Divider()
@@ -63,15 +65,16 @@ private struct InstructionsView: View {
                 // The number hangs in its own column so wrapped lines line up with the text.
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("\(i + 1).").monospacedDigit().frame(width: 18, alignment: .trailing)
-                    Text(step).wraps()
+                    Text(LocalizedStringKey(step)).wraps()
                 }
             }
             Divider()
-            Button("preview the plug-in") { openWindow(id: "panel") }
-            Text("the preview does not send any midi.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .wraps()
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Button("preview the plug-in") { openWindow(id: "panel") }
+                Text("(does not send any midi)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(24)
         .frame(width: 540, alignment: .leading)
