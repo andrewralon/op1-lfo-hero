@@ -327,7 +327,7 @@ private struct PanelHeader: View {
 /// The fixed tempo, as a number box between − and + buttons. A slider made a whole bpm hard to
 /// hit (20-440 in under 100 pt is over 4 bpm a point) and took no keys. Here:
 /// - drag the box up or right to raise it, about 1 bpm for every 3 pt;
-/// - click it to type a tempo (return or clicking away sets it, escape cancels); while typing,
+/// - click it to type a tempo (return, tab or clicking away sets it, escape cancels); while typing,
 ///   up and down arrows step by 1, or by 10 with shift;
 /// - − and + step by 1 and repeat while held.
 /// A drag is one touch…release, and every other change is a discrete touch-value-release, so a
@@ -370,6 +370,13 @@ private struct FixedBpmField: View {
                     }
                     .onKeyPress(.escape) {
                         editing = false
+                        return .handled
+                    }
+                    // Tab and shift-tab set the typed value and leave the box, as in any Mac
+                    // form. Without this, focus had nowhere to go and stayed in the field.
+                    // ("\u{19}" is the back-tab character shift-tab can arrive as.)
+                    .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { _ in
+                        commit()
                         return .handled
                     }
                     .onChange(of: focused) { _, isFocused in
