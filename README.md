@@ -8,6 +8,22 @@ Custom MIDI LFOs (low frequency oscillators) for the Teenage Engineering OP-1 Fi
 
 ---
 
+## Logic Pro plug-in (Mac)
+
+op1 lfo hero also runs inside Logic Pro as an Audio Unit MIDI effect, so the LFOs follow Logic's
+tempo, time signature and transport. It is part of the iOS app (`ios/`): the Mac app
+`ios/MacApp/` installs it, and the plug-in itself is in `ios/AUExtension/`. In Logic:
+
+1. Open the op1 lfo hero Mac app once, then quit and reopen Logic.
+2. On a **software instrument** track, put **Utility → External Instrument** in the instrument slot
+   and set its MIDI destination to your device.
+3. On the same channel strip, add **MIDI FX → Audio Units → andrew ralon → op1 lfo hero**.
+4. Press play.
+
+Developer notes are in `CLAUDE.md` ("Audio Unit plug-in").
+
+---
+
 ## Running the App
 
 **Requirements:**

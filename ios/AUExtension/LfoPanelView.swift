@@ -1,5 +1,8 @@
 import AudioToolbox
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 // The plug-in's own panel (plan phase 5). Everything it shows is read from the parameter values
 // and the engine's display snapshot; everything it changes goes through the parameter tree, so
@@ -38,6 +41,8 @@ final class LfoPanelModel: ObservableObject {
     weak var source: LfoPanelSource? { didSet { refresh() } }
     @Published private(set) var values: [Float]
     @Published var selected = 0
+    /// Redraws the live parts (waveform, tempo, status) 30 times a second.
+    let ticker = PanelTicker()
     private var timer: Timer?
 
     typealias F = LfoParamAddress.Slot
@@ -49,14 +54,20 @@ final class LfoPanelModel: ObservableObject {
     func start() {
         guard timer == nil else { return }
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
+        // In the common run-loop modes, so it keeps polling while a menu is open or a slider is
+        // dragged (the run loop is then in its tracking mode, where a default timer waits).
+        let t = Timer(timeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        ticker.start()
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        ticker.stop()
     }
 
     func refresh() {
@@ -73,38 +84,14 @@ final class LfoPanelModel: ObservableObject {
 
     var device: Int { min(max(index(LfoParamAddress.device), 0), LfoParamTable.devices.count - 1) }
 
+    /// The lfo clock parameter (`LfoClockSettings.Choice`): project, fixed or multiplier.
+    static let project = LfoClockSettings.Choice.project.rawValue
+    static let fixed = LfoClockSettings.Choice.fixed.rawValue
+    static let multiplier = LfoClockSettings.Choice.multiplier.rawValue
+    var clockChoice: Int { min(max(index(LfoParamAddress.clockMode), 0), LfoParamNames.clockModes.count - 1) }
+
     /// The default: rates are bars of the host's time signature, no ratio to think about.
-    var followsProject: Bool {
-        !flag(LfoParamAddress.clockMode) && index(LfoParamAddress.clockRatio) == LfoClockSettings.projectIndex
-    }
-
-    /// The lfo clock menu folds the clock-mode and clock-ratio parameters into one choice.
-    static let clockChoices = ["follow project", "host tempo", "fixed bpm"]
-    var clockChoice: Int { flag(LfoParamAddress.clockMode) ? 2 : (followsProject ? 0 : 1) }
-
-    func chooseClock(_ choice: Int) {
-        switch choice {
-        case 0:
-            choose(LfoParamAddress.clockMode, 0)
-            choose(LfoParamAddress.clockRatio, LfoClockSettings.projectIndex)
-        case 1:
-            choose(LfoParamAddress.clockMode, 0)
-            if followsProject { choose(LfoParamAddress.clockRatio, 3) }   // × 1
-        default:
-            choose(LfoParamAddress.clockMode, 1)
-        }
-    }
-
-    /// The rate as the panel shows it. Following the project, the menu adds what each rate
-    /// means, "2 (2 bars)" or "f3 (2.31 s)", and a chip reads "2bar". Otherwise the app's label
-    /// ("2", "f3"), with the meaning beside the menu.
-    func rateLabel(_ rateIndex: Int, wave: LfoWave, short: Bool) -> String {
-        let app = rateChipLabel(for: rateIndex)
-        guard followsProject else { return app }
-        if let bars = Self.barsLabel(rateIndex, wave: wave, short: short) { return short ? bars : "\(app) (\(bars))" }
-        if !short, let secs = Self.secondsLabel(rateIndex, wave: wave) { return "\(app) (\(secs))" }
-        return app
-    }
+    var followsProject: Bool { clockChoice == Self.project }
 
     /// A free rate's cycle length: "850 ms", "2.31 s".
     nonisolated static func secondsLabel(_ rateIndex: Int, wave: LfoWave) -> String? {
@@ -113,16 +100,6 @@ final class LfoPanelModel: ObservableObject {
         return s < 1 ? String(format: "%.0f ms", s * 1000) : String(format: "%.2f s", s)
     }
 
-    /// Synced rates in bars, with four LFO beats to a bar (what "follow project" does).
-    static func barsLabel(_ rateIndex: Int, wave: LfoWave, short: Bool) -> String? {
-        guard let ticks = RATE_TICKS[rateIndex] else { return nil }
-        let bars = Double(ticks) * wave.cycleMultiplier / Double(PPQN) / 4
-        let unit = short ? "bar" : (bars > 1 ? " bars" : " bar")
-        if bars >= 1 { return "\(Int(bars.rounded()))\(unit)" }
-        let n = Int((1 / bars).rounded())
-        let fraction = [2: "½", 4: "¼", 8: "⅛"][n] ?? "1/\(n)"
-        return fraction + unit
-    }
     var profile: DeviceProfile { LfoParamTable.devices[device] }
 
     func slot(_ s: Int) -> LfoSlotSummary {
@@ -141,7 +118,7 @@ final class LfoPanelModel: ObservableObject {
     }
 
     func paramShort(_ s: LfoSlotSummary) -> String {
-        let params = profile.params
+        let params = LfoParamTable.params[device]
         return params.indices.contains(s.param) ? params[s.param].short : "?"
     }
 
@@ -220,24 +197,33 @@ struct PanelMetrics {
     var footerH: CGFloat { h * 0.06 }
     var listW: CGFloat { w * 0.43 }
 
+    /// The panel's height scaled as if it kept the 780×460 proportions: the tighter of its two
+    /// dimensions decides. Text and controls scale with this, never with `h` alone, so a window
+    /// taller than those proportions cannot grow the text past the columns, which scale with `w`.
+    var u: CGFloat {
+        let design = LfoPanelView.preferredSize
+        return min(w / design.width, h / design.height) * design.height
+    }
+
     // Tier 2: content.
-    var title: CGFloat { h * 0.038 }
-    var font: CGFloat { h * 0.03 }
-    var small: CGFloat { h * 0.025 }
-    var corner: CGFloat { h * 0.008 }
-    var dot: CGFloat { h * 0.022 }
+    var title: CGFloat { u * 0.038 }
+    var font: CGFloat { u * 0.03 }
+    var small: CGFloat { u * 0.025 }
+    var corner: CGFloat { u * 0.008 }
+    var dot: CGFloat { u * 0.022 }
     /// The height of every boxed control (menus, chips), and the side of a track button.
     var fieldH: CGFloat { font * 1.25 + innerPad * 2 }
     var meaningW: CGFloat { w * 0.085 }
-    var valueW: CGFloat { w * 0.04 }
+    /// A number box (fixed bpm, center, depth): three digits.
+    var valueBoxW: CGFloat { font * 2.6 }
     var innerPad: CGFloat { w * 0.006 }
-    var waveStroke: CGFloat { h * 0.006 }
-    var waveStrokeSelected: CGFloat { h * 0.01 }
+    var waveStroke: CGFloat { u * 0.006 }
+    var waveStrokeSelected: CGFloat { u * 0.01 }
     var waveInset: CGFloat { 0.08 }          // fraction of the waveform height kept clear
 }
 
 private struct PanelMetricsKey: EnvironmentKey {
-    static let defaultValue = PanelMetrics(size: CGSize(width: 780, height: 460))
+    static let defaultValue = PanelMetrics(size: LfoPanelView.preferredSize)
 }
 
 extension EnvironmentValues {
@@ -248,6 +234,10 @@ extension EnvironmentValues {
 }
 
 private func trackColor(_ track: Int) -> Color { track == 0 ? C.green : C.track(track) }
+
+/// Labels ("device", "track"…) and secondary text: lighter than the theme's `dim`, which is hard
+/// to read at the panel's small size, and still well below the values' `C.text`.
+private let labelColor = Color(hex: "#9a9a9a")
 
 // MARK: - Panel
 
@@ -295,77 +285,101 @@ private struct PanelHeader: View {
 
     var body: some View {
         // No title: the host names the plug-in on its own window (Logic: at the bottom).
-        HStack(spacing: m.gap * 1.5) {
-            Labeled("device") {
-                MenuField(options: LfoParamNames.devices, selection: model.index(LfoParamAddress.device)) {
-                    model.choose(LfoParamAddress.device, $0)
+        // Three anchors: device at the left, the lfo clock centred, the tempo at the right.
+        ZStack {
+            HStack {
+                Labeled("device") {
+                    MenuField(options: LfoParamNames.devices, selection: model.index(LfoParamAddress.device)) {
+                        model.choose(LfoParamAddress.device, $0)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            Labeled("lfo clock") {
-                MenuField(options: LfoPanelModel.clockChoices, selection: model.clockChoice) {
-                    model.chooseClock($0)
-                }
+            LfoClockGroup(model: model)
+            HStack {
+                Spacer(minLength: 0)
+                LiveBpm(model: model)
             }
-            switch model.clockChoice {
-            case 1:
-                // The ratios without "follow project", which is the first choice above.
-                MenuField(options: LfoClockSettings.ratios.prefix(LfoClockSettings.projectIndex).map(\.label),
-                          selection: model.index(LfoParamAddress.clockRatio)) {
-                    model.choose(LfoParamAddress.clockRatio, $0)
-                }
-            case 2:
-                FixedBpmField(model: model)
-            default:
-                EmptyView()
-            }
-            Spacer(minLength: m.gap)
-            LiveBpm(model: model)
         }
     }
 }
 
-private struct FixedBpmField: View {
+/// The lfo clock menu and what goes with its choice: nothing (project), bpm and signature
+/// (fixed), or a ratio (multiplier). Centred on what is shown, so it re-centres as the choice
+/// changes.
+private struct LfoClockGroup: View {
     @ObservedObject var model: LfoPanelModel
     @Environment(\.panelMetrics) private var m
 
-    var body: some View {
-        let a = LfoParamAddress.fixedBpm
-        HStack(spacing: m.gap * 0.5) {
-            Slider(value: Binding(get: { Double(model.values[Int(a)]) },
-                                  set: { model.set(a, Float($0.rounded())) }),
-                   in: TempoLimits.min...TempoLimits.max,
-                   onEditingChanged: { model.set(a, model.values[Int(a)], $0 ? .touch : .release) })
-                .controlSize(.small)
-                .frame(width: m.w * 0.12)
-            Text(String(format: "%.0f", model.values[Int(a)]))
-                .font(.system(size: m.font, design: .monospaced))
-                .frame(width: m.valueW, alignment: .trailing)
+    var body: some View { group(model.clockChoice) }
+
+    private func group(_ choice: Int) -> some View {
+        HStack(spacing: m.gap) {
+            Labeled("lfo clock") {
+                MenuField(options: LfoParamNames.clockModes, selection: model.clockChoice) {
+                    model.choose(LfoParamAddress.clockMode, $0)
+                }
+            }
+            switch choice {
+            case LfoPanelModel.fixed:
+                Labeled("bpm") { ValueControl(model: model, spec: .fixedBpm, style: .steppers) }
+                Labeled("signature") {
+                    HStack(spacing: m.gap * 0.4) {
+                        ValueControl(model: model, spec: .fixedBeats, style: .box)
+                        Text("/").font(.system(size: m.font, design: .monospaced)).foregroundStyle(labelColor)
+                        ValueControl(model: model, spec: .fixedUnit, style: .box)
+                    }
+                }
+            case LfoPanelModel.multiplier:
+                MenuField(options: LfoClockSettings.ratios.map(\.label),
+                          selection: model.index(LfoParamAddress.clockRatio)) {
+                    model.choose(LfoParamAddress.clockRatio, $0)
+                }
+            default:
+                EmptyView()
+            }
         }
+        .fixedSize()
     }
 }
 
-/// The LFO clock's tempo as the engine last computed it: host tempo × ratio, or the fixed bpm.
+/// The LFO clock's tempo and time signature, as it is set: the project's own (as Logic shows
+/// them), the fixed ones, or the host's tempo × the ratio with the host's time signature.
+/// "120 bpm · 4/4", "86.67 bpm · 6/8".
 private struct LiveBpm: View {
     @ObservedObject var model: LfoPanelModel
     @Environment(\.panelMetrics) private var m
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        Ticked(ticker: model.ticker) {
             let snap = model.source?.snapshot()
-            // Following the project: its own tempo and time signature, as Logic shows them.
-            // Otherwise the LFO clock's tempo, which is what the ratio or fixed bpm sets.
             let text: String = {
                 guard let snap else { return "— bpm" }
-                if model.followsProject {
-                    return snap.hostTempo > 0 ? String(format: "%.2f bpm  %@", snap.hostTempo, snap.meter) : "— bpm"
+                let bpm: Double, meter: String
+                switch model.clockChoice {
+                case LfoPanelModel.project:
+                    (bpm, meter) = (snap.hostTempo, snap.meter)
+                case LfoPanelModel.fixed:
+                    let unit = LfoParamNames.fixedUnits
+                    let u = min(max(model.index(LfoParamAddress.fixedUnit), 0), unit.count - 1)
+                    (bpm, meter) = (Double(model.values[Int(LfoParamAddress.fixedBpm)]),
+                                    "\(model.index(LfoParamAddress.fixedBeats))/\(unit[u])")
+                default:
+                    (bpm, meter) = (snap.lfoBpm, snap.meter)
                 }
-                return String(format: "%.2f bpm", snap.lfoBpm)
+                let tempo = bpm > 0 ? "\(Self.format(bpm)) bpm" : "— bpm"
+                return meter.isEmpty ? tempo : "\(tempo) · \(meter)"
             }()
             Text(text)
                 .font(.system(size: m.font, design: .monospaced))
                 .foregroundStyle(snap?.running == true ? C.green : C.dim)
                 .fixedSize()
         }
+    }
+
+    /// Whole tempos without decimals ("120"), others to two places ("86.67").
+    static func format(_ bpm: Double) -> String {
+        abs(bpm - bpm.rounded()) < 0.005 ? String(Int(bpm.rounded())) : String(format: "%.2f", bpm)
     }
 }
 
@@ -399,7 +413,7 @@ private struct LiveWaveform: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+        Ticked(ticker: model.ticker) {
             let snap = model.source?.snapshot()
                 ?? LfoDisplaySnapshot(lfoBeat: 0, lfoBpm: 0, running: false, levels: [])
             let slots = (0..<LfoKernel.capacity).map { model.slot($0) }
@@ -526,7 +540,7 @@ private struct SlotRow: View {
                 .font(.system(size: m.small, design: .monospaced))
                 .foregroundStyle(C.dim)
             LfoChipText.make(track: s.track, inverted: s.inverted, param: model.paramShort(s), wave: s.wave,
-                             rate: model.rateLabel(s.rateIndex, wave: s.wave, short: true),
+                             rate: rateChipLabel(for: s.rateIndex),
                              center: s.center, depth: s.depth, loop: s.loop)
                 .font(.system(size: m.font, design: .monospaced))
                 .foregroundStyle(s.on ? C.white : C.dim)
@@ -555,15 +569,17 @@ private struct SlotEditor: View {
     var body: some View {
         let s = model.slot(model.selected)
         VStack(alignment: .leading, spacing: m.gap * 0.8) {
-            HStack(spacing: m.gap) {
-                // As wide as "off" either way, so the title does not move when it toggles.
-                ToggleChip(title: s.on ? "on" : "off", isOn: s.on, template: "off") {
-                    model.choose(model.slotAddress(F.on), s.on ? 0 : 1)
-                }
+            // The title centred on the editor; the on/off chip at the left.
+            ZStack {
                 Text("lfo \(model.selected + 1)")
                     .font(.system(size: m.title, weight: .semibold))
                     .foregroundStyle(trackColor(s.track))
-                Spacer()
+                HStack {
+                    ToggleChip(title: s.on ? "on" : "off", isOn: s.on, template: "off") {
+                        model.choose(model.slotAddress(F.on), s.on ? 0 : 1)
+                    }
+                    Spacer()
+                }
             }
             // Two columns of label + control, then spare width; sliders and the track buttons span all.
             Grid(alignment: .leading, horizontalSpacing: m.gap, verticalSpacing: m.gap * 0.8) {
@@ -582,7 +598,7 @@ private struct SlotEditor: View {
                             }
                         }
                     }
-                    .gridCellColumns(4)
+                    .gridCellColumns(3)
                 }
                 GridRow {
                     label("param")
@@ -596,40 +612,40 @@ private struct SlotEditor: View {
                 }
                 GridRow {
                     label("rate")
-                    let rates = (1...25).map { model.rateLabel($0, wave: s.wave, short: false) }
+                    // The app's rate label ("2", "f3") in every clock mode, and beside it what the
+                    // rate means there: "2 bars", "1/8 beat", "2.31 s".
                     HStack(spacing: m.gap) {
-                        // Following the project each option says what it means, and the menu
-                        // keeps the width of its widest option, so the mode column stays put.
-                        MenuField(options: rates, selection: s.rateIndex - 1,
-                                  template: model.followsProject ? rates.max { $0.count < $1.count } : nil) {
+                        MenuField(options: LfoParamNames.rates, selection: s.rateIndex - 1) {
                             model.choose(model.slotAddress(F.rate), $0)
                         }
-                        if !model.followsProject {
-                            // A fixed width, so the mode column does not move as the rate changes.
-                            // Polled: the host's bar length can change without any parameter moving.
-                            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                                Text(s.rateMeaning(barBeats: model.source?.snapshot().barBeats ?? 0))
-                                    .font(.system(size: m.small, design: .monospaced))
-                                    .foregroundStyle(C.dim)
-                                    .lineLimit(1)
-                            }
-                            .frame(width: m.meaningW, alignment: .leading)
+                        // A fixed width, so the mode column does not move as the rate changes.
+                        // Polled: the host's bar length can change without any parameter moving.
+                        Ticked(ticker: model.ticker) {
+                            Text(s.rateMeaning(barBeats: model.source?.snapshot().barBeats ?? 0))
+                                .font(.system(size: m.small, design: .monospaced))
+                                .foregroundStyle(labelColor)
+                                .lineLimit(1)
                         }
+                        .frame(width: m.meaningW, alignment: .leading)
                     }
                     label("mode")
                     MenuField(options: LfoParamNames.modes, selection: s.mode) {
                         model.choose(model.slotAddress(F.mode), $0)
                     }
-                    // Takes the spare width, so wave and mode sit just right of their neighbours.
-                    Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
                 }
                 GridRow {
                     label("center")
-                    ValueSlider(model: model, address: model.slotAddress(F.center)).gridCellColumns(4)
+                    // One view per slot, so a half-typed value never carries over to another slot.
+                    ValueControl(model: model, spec: .percent(model.slotAddress(F.center), name: "center"), style: .slider)
+                        .id(model.slotAddress(F.center))
+                        .gridCellColumns(3)
                 }
                 GridRow {
                     label("depth")
-                    ValueSlider(model: model, address: model.slotAddress(F.depth)).gridCellColumns(4)
+                    // One view per slot, so a half-typed value never carries over to another slot.
+                    ValueControl(model: model, spec: .percent(model.slotAddress(F.depth), name: "depth"), style: .slider)
+                        .id(model.slotAddress(F.depth))
+                        .gridCellColumns(3)
                 }
             }
         }
@@ -642,7 +658,7 @@ private struct SlotEditor: View {
     private func label(_ title: String) -> some View {
         Text(title)
             .font(.system(size: m.small))
-            .foregroundStyle(C.dim)
+            .foregroundStyle(labelColor)
             .gridColumnAlignment(.trailing)
     }
 }
@@ -666,12 +682,12 @@ private struct PanelFooter: View {
                 }
             }
             Spacer(minLength: m.gap)
-            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            Ticked(ticker: model.ticker) {
                 // The alert used to sit on the waveform, where the curves hid it.
                 let st = model.source?.panelStatus ?? LfoPanelStatus(alert: nil, detail: "starting…")
                 let alert = st.alert.map { Text($0).foregroundColor(C.yellow) } ?? Text("")
                 let joiner = Text(st.alert != nil && !st.detail.isEmpty ? " · " : "")
-                (alert + joiner.foregroundColor(C.dim) + Text(st.detail).foregroundColor(C.dim))
+                (alert + joiner.foregroundColor(labelColor) + Text(st.detail).foregroundColor(labelColor))
                     .font(.system(size: m.small, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -696,7 +712,7 @@ private struct Labeled<Content: View>: View {
         HStack(spacing: m.gap * 0.5) {
             Text(title)
                 .font(.system(size: m.small))
-                .foregroundStyle(C.dim)
+                .foregroundStyle(labelColor)
                 .fixedSize()
             content
         }
@@ -704,12 +720,13 @@ private struct Labeled<Content: View>: View {
 }
 
 /// A pop-up menu that looks like the rest of the panel, with a check on the current choice.
+/// Always as wide as its longest option (the font is monospaced), so picking another option
+/// never moves its neighbours or pushes the panel wider than its window.
 private struct MenuField: View {
     let options: [String]
     let selection: Int
-    /// When set, the field is as wide as this text, whatever is selected (monospaced).
-    var template: String? = nil
     let onPick: (Int) -> Void
+    private var template: String? { options.max { $0.count < $1.count } }
     @Environment(\.panelMetrics) private var m
 
     var body: some View {
@@ -798,24 +815,447 @@ private struct TrackButton: View {
     }
 }
 
-/// 0-99, with touch and release around a drag so a host can record it as automation.
-private struct ValueSlider: View {
-    @ObservedObject var model: LfoPanelModel
-    let address: UInt64
-    @Environment(\.panelMetrics) private var m
+// MARK: - Value controls
+
+/// The clock for everything on the panel that moves on its own. SwiftUI's `TimelineView` and a
+/// default-mode `Timer` both stop while a menu is open or a slider is dragged (the run loop is
+/// in its tracking mode), and the waveform froze; a timer in the common modes keeps firing.
+@MainActor
+final class PanelTicker: ObservableObject {
+    @Published private(set) var frame = 0
+    private var timer: Timer?
+
+    func start() {
+        guard timer == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.frame &+= 1 }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+/// Redraws `content` on every tick, and only `content`: the rest of the panel is not touched.
+private struct Ticked<Content: View>: View {
+    @ObservedObject var ticker: PanelTicker
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        let i = Int(address)
-        HStack(spacing: m.gap) {
-            Slider(value: Binding(get: { Double(model.values[i]) },
-                                  set: { model.set(address, Float($0.rounded())) }),
-                   in: 0...99,
-                   onEditingChanged: { model.set(address, model.values[i], $0 ? .touch : .release) })
-                .controlSize(.small)
-                .tint(C.green)
-            Text("\(Int(model.values[i].rounded()))")
-                .font(.system(size: m.font, design: .monospaced))
-                .frame(width: m.valueW, alignment: .trailing)
+        let _ = ticker.frame
+        content()
+    }
+}
+
+/// One numeric parameter as the panel edits it.
+private struct ValueSpec {
+    let address: UInt64
+    let range: ClosedRange<Float>
+    /// Drag or scroll travel for one step. Shift makes it `fine` times longer.
+    let pointsPerStep: CGFloat
+    /// VoiceOver: the label, and what follows the number ("" for none).
+    let name: String
+    let unit: String
+    /// How the stored value reads: as itself, or (`beatUnit`) an index into 2, 4, 8, 16.
+    var display: Display = .number
+
+    enum Display { case number, beatUnit }
+
+    static let fine: CGFloat = 4
+
+    static let fixedBpm = ValueSpec(address: LfoParamAddress.fixedBpm,
+                                    range: Float(TempoLimits.min)...Float(TempoLimits.max),
+                                    pointsPerStep: 3, name: "fixed bpm", unit: " bpm")
+
+    static let fixedBeats = ValueSpec(address: LfoParamAddress.fixedBeats, range: 1...16,
+                                      pointsPerStep: 6, name: "beats per bar", unit: "")
+
+    /// A time signature's lower number: only 2, 4, 8 or 16, so dragging and scrolling step
+    /// through those (stored as 0-3, `LfoParamNames.fixedUnits`), and typing takes only them.
+    static let fixedUnit = ValueSpec(address: LfoParamAddress.fixedUnit, range: 0...3,
+                                     pointsPerStep: 8, name: "beat unit", unit: "", display: .beatUnit)
+
+    static func percent(_ address: UInt64, name: String) -> ValueSpec {
+        ValueSpec(address: address, range: 0...99, pointsPerStep: 2, name: name, unit: "")
+    }
+
+    var defaultValue: Float { LfoParamDefaults.value(address) }
+    func clamp(_ v: Float) -> Float { min(max(v.rounded(), range.lowerBound), range.upperBound) }
+
+    /// The stored value as the box shows it.
+    func text(_ v: Float) -> String {
+        switch display {
+        case .number: return String(Int(v.rounded()))
+        case .beatUnit: return String(2 << Int(clamp(v)))
+        }
+    }
+
+    /// Typed text → the stored value, or nil if it is not one this parameter takes.
+    func parse(_ s: String) -> Float? {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        switch display {
+        case .number: return Float(t)?.rounded()
+        case .beatUnit: return LfoParamNames.fixedUnits.firstIndex(of: t).map(Float.init)
         }
     }
 }
+
+/// The modifier keys held right now. The host owns the keyboard, so the panel never follows key
+/// presses; it asks at the moment a click, drag or scroll needs to know. iOS: none.
+private enum HeldKeys {
+    static var option: Bool {
+        #if os(macOS)
+        NSEvent.modifierFlags.contains(.option)
+        #else
+        false
+        #endif
+    }
+
+    static var shift: Bool {
+        #if os(macOS)
+        NSEvent.modifierFlags.contains(.shift)
+        #else
+        false
+        #endif
+    }
+}
+
+/// A number box for one parameter, alone (fixed bpm) or beside a slider (center, depth), with
+/// the conventions of Logic's own plug-ins on the Mac:
+/// - drag the box up or right to raise it (shift: 4× finer, picked up mid-drag without a jump);
+/// - scroll over the control, a step per wheel notch (shift: finer);
+/// - option-click the box or the slider to reset it to its default;
+/// - double-click the box to type (return, tab or clicking away sets it, escape cancels); while
+///   typing, up and down arrows step by 1, or 10 with shift. Tab does not move on to another
+///   control: the host owns the keyboard, so leaving the box hands it back (space plays again).
+/// On iOS, as in Logic for iPad: tap to type and double-tap to reset; touch has no scroll or
+/// modifier keys, so fixed bpm keeps − and + buttons (step by 1, repeat while held).
+/// A drag or a scroll is one touch…release, and every other change a discrete
+/// touch-value-release, so a host in Touch or Latch mode records each of them.
+private struct ValueControl: View {
+    /// `box`: the number alone. `steppers`: with − and + on iOS (the Mac has scroll and
+    /// modifier keys instead). `slider`: after a slider.
+    enum Style { case box, steppers, slider }
+
+
+    @ObservedObject var model: LfoPanelModel
+    let spec: ValueSpec
+    let style: Style
+    @Environment(\.panelMetrics) private var m
+    @State private var anchor: DragAnchor?
+    @State private var editing = false
+    @State private var text = ""
+    @State private var scroll = ScrollSession()
+    @State private var sliderResets = false
+    @FocusState private var focused: Bool
+
+    /// Where a drag measures from. Pressing or releasing shift starts a new one at the current
+    /// value, so changing speed never makes the value jump.
+    private struct DragAnchor {
+        var value: Float
+        var origin: CGSize
+        var fine: Bool
+    }
+
+    static let tip = "drag, scroll or double-click to type · option-click to reset · shift for fine"
+
+    private var a: UInt64 { spec.address }
+    private var value: Float { model.values[Int(a)].rounded() }
+    private var active: Bool { anchor != nil || editing }
+
+    var body: some View {
+        HStack(spacing: style == .steppers ? m.gap * 0.5 : m.gap) {
+            switch style {
+            case .box:
+                box
+            case .steppers:
+                #if os(macOS)
+                box
+                #else
+                stepButton("minus", by: -1)
+                box
+                stepButton("plus", by: 1)
+                #endif
+            case .slider:
+                slider
+                box
+            }
+        }
+        #if os(macOS)
+        .background(ScrollCatcher { scrolled($0) })
+        #endif
+        .onDisappear { scroll.finish() }
+    }
+
+    // MARK: Box
+
+    @ViewBuilder private var box: some View {
+        Group {
+            if editing {
+                TextField("", text: $text)
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.center)
+                    .focused($focused)
+                    .onSubmit(commit)
+                    .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                        let step: Float = press.modifiers.contains(.shift) ? 10 : 1
+                        let v = spec.clamp(typed + (press.key == .upArrow ? step : -step))
+                        text = spec.text(v)
+                        model.choose(a, Int(v))
+                        return .handled
+                    }
+                    .onKeyPress(.escape) {
+                        editing = false
+                        return .handled
+                    }
+                    // Tab and shift-tab set the typed value and leave the box, handing the
+                    // keyboard back to the host. ("\u{19}" is the back-tab shift-tab can arrive as.)
+                    .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { _ in
+                        commit()
+                        return .handled
+                    }
+                    .onChange(of: focused) { _, isFocused in
+                        if !isFocused { commit() }
+                    }
+                    .onAppear { Task { focused = true } }
+                    .onDisappear(perform: commit)
+            } else {
+                Text(spec.text(value))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(drag)
+                    #if os(macOS)
+                    // Simultaneous, so an option-click resets at once instead of waiting to see
+                    // whether a second click makes it a double-click.
+                    .simultaneousGesture(TapGesture(count: 2).onEnded(startEditing))
+                    .simultaneousGesture(TapGesture().onEnded { if HeldKeys.option { reset() } })
+                    #else
+                    .onTapGesture(count: 2, perform: reset)
+                    .onTapGesture(perform: startEditing)
+                    #endif
+            }
+        }
+        .font(.system(size: m.font, design: .monospaced))
+        .foregroundStyle(active ? C.green : C.text)
+        .frame(width: m.valueBoxW, height: m.fieldH)
+        .background(C.bg3)
+        .clipShape(RoundedRectangle(cornerRadius: m.corner))
+        .overlay(RoundedRectangle(cornerRadius: m.corner)
+            .stroke(active ? C.green.opacity(0.6) : C.dim, lineWidth: 1))
+        .help(Self.tip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spec.name)
+        .accessibilityValue("\(spec.text(value))\(spec.unit)")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: nudge(1)
+            case .decrement: nudge(-1)
+            @unknown default: break
+            }
+        }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { g in
+                let fine = HeldKeys.shift
+                if anchor == nil { model.set(a, value, .touch) }
+                if anchor == nil || anchor?.fine != fine {
+                    anchor = DragAnchor(value: value, origin: g.translation, fine: fine)
+                }
+                guard let anchor else { return }
+                let moved = (g.translation.width - anchor.origin.width) - (g.translation.height - anchor.origin.height)
+                let per = spec.pointsPerStep * (anchor.fine ? ValueSpec.fine : 1)
+                let v = spec.clamp(anchor.value + Float((moved / per).rounded()))
+                if v != value { model.set(a, v) }
+            }
+            .onEnded { _ in
+                model.set(a, value, .release)
+                anchor = nil
+            }
+    }
+
+    /// What the box holds: the typed number while typing, otherwise the parameter.
+    private var typed: Float {
+        editing ? (spec.parse(text) ?? value) : value
+    }
+
+    private func startEditing() {
+        text = spec.text(value)
+        editing = true
+    }
+
+    private func reset() {
+        model.choose(a, Int(spec.defaultValue))
+    }
+
+    private func commit() {
+        guard editing else { return }
+        editing = false
+        if let v = spec.parse(text) {
+            model.choose(a, Int(spec.clamp(v)))
+        }
+    }
+
+    // MARK: Steppers and slider
+
+    private func stepButton(_ symbol: String, by delta: Float) -> some View {
+        Button { nudge(delta) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: m.small * 0.8, weight: .semibold))
+                .foregroundStyle(C.text)
+                .frame(width: m.fieldH, height: m.fieldH)
+                .background(C.bg3)
+                .clipShape(RoundedRectangle(cornerRadius: m.corner))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .help(Self.tip)
+        .accessibilityLabel("\(delta > 0 ? "raise" : "lower") \(spec.name)")
+    }
+
+    /// The buttons do not take focus from the box: while typing, step from what is typed and
+    /// show the result there too.
+    private func nudge(_ delta: Float) {
+        let v = spec.clamp(typed + delta)
+        if editing { text = spec.text(v) }
+        model.choose(a, Int(v))
+    }
+
+    private var slider: some View {
+        Slider(value: Binding(get: { Double(model.values[Int(a)]) },
+                              set: { model.set(a, spec.clamp(Float($0))) }),
+               in: Double(spec.range.lowerBound)...Double(spec.range.upperBound),
+               onEditingChanged: { began in
+                   if began {
+                       // An option-click still moves the slider while the button is down; the
+                       // reset lands as it is released, inside the same touch…release.
+                       sliderResets = HeldKeys.option
+                       model.set(a, value, .touch)
+                   } else {
+                       if sliderResets { model.set(a, spec.defaultValue) }
+                       sliderResets = false
+                       model.set(a, value, .release)
+                   }
+               })
+            .controlSize(.small)
+            .tint(C.green)
+            .help(Self.tip)
+            .accessibilityLabel(spec.name)
+    }
+
+    // MARK: Scrolling
+
+    #if os(macOS)
+    private func scrolled(_ e: NSEvent) {
+        // The glide after a trackpad flick would carry the value far past where it was aimed.
+        guard e.momentumPhase.isEmpty else { return }
+        var d = e.scrollingDeltaY
+        // Shift turns a mouse wheel's turns into horizontal scrolling.
+        if d == 0 && !e.hasPreciseScrollingDeltas { d = e.scrollingDeltaX }
+        // Physical up (away) raises the value, whatever natural scrolling says.
+        if e.isDirectionInvertedFromDevice { d = -d }
+        guard d != 0 else { return }
+        scroll.touch { model.set(a, value, .touch) }
+        // A wheel notch is one step's travel, however fast the wheel turns.
+        scroll.travel += e.hasPreciseScrollingDeltas ? d : (d > 0 ? spec.pointsPerStep : -spec.pointsPerStep)
+        let per = spec.pointsPerStep * (e.modifierFlags.contains(.shift) ? ValueSpec.fine : 1)
+        let steps = (scroll.travel / per).rounded(.towardZero)
+        if steps != 0 {
+            scroll.travel -= steps * per
+            let v = spec.clamp(typed + Float(steps))
+            if editing { text = spec.text(v) }
+            if v != value { model.set(a, v) }
+        }
+        let model = self.model, a = self.a
+        scroll.releaseLater { model.set(a, model.values[Int(a)].rounded(), .release) }
+    }
+    #endif
+}
+
+/// One scroll gesture: a touch on its first event, and a release once events stop for a moment.
+@MainActor
+private final class ScrollSession {
+    var travel: CGFloat = 0
+    private var touching = false
+    private var pending: Task<Void, Never>?
+    private var release: (() -> Void)?
+
+    func touch(_ begin: () -> Void) {
+        guard !touching else { return }
+        touching = true
+        begin()
+    }
+
+    func releaseLater(_ release: @escaping () -> Void) {
+        self.release = release
+        pending?.cancel()
+        pending = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.finish()
+        }
+    }
+
+    func finish() {
+        pending?.cancel()
+        pending = nil
+        travel = 0
+        guard touching else { return }
+        touching = false
+        release?()
+        release = nil
+    }
+}
+
+#if os(macOS)
+/// Hands the panel the scroll events over a control. SwiftUI on macOS 14 has no scroll-wheel
+/// modifier for a plain view, and a view that overrode `scrollWheel` would have to be hit-tested,
+/// taking clicks from the SwiftUI controls above it. So this view is never hit: it watches the
+/// process's scroll events and takes the ones over its own bounds.
+private struct ScrollCatcher: NSViewRepresentable {
+    let onScroll: (NSEvent) -> Void
+
+    func makeNSView(context: Context) -> CatcherView {
+        let v = CatcherView()
+        v.onScroll = onScroll
+        return v
+    }
+
+    func updateNSView(_ v: CatcherView, context: Context) { v.onScroll = onScroll }
+
+    static func dismantleNSView(_ v: CatcherView, coordinator: ()) { v.stop() }
+
+    final class CatcherView: NSView {
+        var onScroll: ((NSEvent) -> Void)?
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+                MainActor.assumeIsolated {
+                    guard let self, let w = self.window, e.window === w, !self.isHiddenOrHasHiddenAncestor,
+                          self.bounds.contains(self.convert(e.locationInWindow, from: nil))
+                    else { return e }
+                    self.onScroll?(e)
+                    return nil
+                }
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+    }
+}
+#endif

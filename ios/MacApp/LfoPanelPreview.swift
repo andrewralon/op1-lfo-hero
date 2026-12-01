@@ -21,9 +21,13 @@ final class LfoPreviewSource: LfoPanelSource {
         core.initialize(to: LfoRenderCore())
         core.pointee.hostHasTransport = true
         guard running else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: Double(frames) / sampleRate, repeats: true) { [weak self] _ in
+        // The common run-loop modes, as a host's audio thread would: the engine keeps running
+        // while a menu is open or a slider is dragged.
+        let t = Timer(timeInterval: Double(frames) / sampleRate, repeats: true) { [weak self] _ in
             self?.renderBuffer()
         }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     deinit {
@@ -54,7 +58,7 @@ final class LfoPreviewSource: LfoPanelSource {
     func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
     var panelStatus: LfoPanelStatus {
         LfoPanelStatus(alert: snapshot().running ? nil : "stopped: press play in your host",
-                       detail: "preview · host 130.00 bpm · no midi out")
+                       detail: "preview (no midi out)")
     }
 }
 
@@ -73,7 +77,7 @@ struct PanelPreviewView: View {
     }
 }
 
-/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped] [--meter 6/8] [--ratio "× 2/3"]`: render the panel off screen, with the
+/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped] [--meter 6/8] [--ratio "× 2/3"] [--set <address>=<value> …]`: render the panel off screen, with the
 /// engine 5⅓ LFO beats in, write a PNG and quit. For reviewing the layout without a host. The app
 /// is sandboxed, so the PNG usually lands in its container's tmp folder; the path is printed.
 enum PanelSnapshot {
@@ -98,7 +102,13 @@ enum PanelSnapshot {
         }
         if let k = args.firstIndex(of: "--ratio"), k + 1 < args.count,
            let i = LfoClockSettings.ratios.firstIndex(where: { $0.label == args[k + 1] }) {
+            source.set(LfoParamAddress.clockMode, Float(LfoClockSettings.Choice.multiplier.rawValue), .value)
             source.set(LfoParamAddress.clockRatio, Float(i), .value)
+        }
+        // `--set <address>=<value>`, repeatable: any parameter, e.g. the longest menu choices.
+        for (k, arg) in args.enumerated() where arg == "--set" && k + 1 < args.count {
+            let kv = args[k + 1].split(separator: "=")
+            if kv.count == 2, let addr = UInt64(kv[0]), let v = Float(kv[1]) { source.set(addr, v, .value) }
         }
         // 8 host beats × 2/3 = 5⅓ LFO beats; `--stopped` leaves the host stopped instead.
         if !args.contains("--stopped") { source.advance(hostBeats: 8) }

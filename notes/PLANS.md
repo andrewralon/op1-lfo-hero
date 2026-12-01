@@ -5,7 +5,7 @@ testing records what was *assumed* — not what the code does.
 
 | plan | status |
 |---|---|
-| op1 lfo hero as an Audio Unit (AUv3 MIDI effect) | 🟡 **in progress** — `feature/auv3-plugin`; phase 1 (real-time kernel) ✅ 2026-11-27, phase 2 (headless extension) ✅ except the iPad install; native macOS build ✅ (auval passes); **step 3.2 passed in Logic Pro 13 (2026-11-27)**; next: phase 4 |
+| op1 lfo hero as an Audio Unit (AUv3 MIDI effect) | 🟡 **in progress** — `feature/auv3-plugin`; phases 1, 4 and 6 ✅, the panel (phase 5) works in Logic (one 6/8 check left in 5.4); the Mac ships on the App Store as a universal purchase with the iOS app (6.2, 2026-11-30); the iPad (2.7, 3.1, 3.3) is untested; next: phase 7 |
 | OP-1 tape level, master EQ, sustain, pitch bend | 🟢 **built** (2026-10-23) — unit-tested, all four measured on an OP-1 from a Mac; not yet driven from the app on the iPad (`HARDWARE_CHECKLIST.md`) |
 | TX-6 FX I / FX II transport buttons | 🟡 **deferred** — not built; open questions below |
 | Volume digits clipped in landscape | ✅ **shipped** |
@@ -45,9 +45,12 @@ inside the existing App Store app, reaches:
 **Non-goals for v1:**
 - MIDI clock master/slave and SPP/tape transport. The host owns the clock, and Logic's own MIDI
   sync settings send clock to the device.
-- Tempo as an LFO target. A plug-in cannot change the host's tempo.
+- Tempo as an LFO target. A plug-in cannot change the host's tempo, and Logic drops clock from a
+  MIDI FX plug-in's output. Left out of the param menus on 2026-12-01 (`LfoParamTable.leftOut`);
+  what it would take is in notes/RESEARCH.md, "MIDI clock from the plug-in".
 - `.transport` bindings, such as the TX-6 FX buttons. An LFO that toggles transport on a stranger's
-  device is the destructive kind of wrong.
+  device is the destructive kind of wrong. The TP-7's (direction, play, play/stop) were left out of
+  the param menus on 2026-12-01, with record, rec seq, cue rec and loop (`LfoParamTable.leftOut`).
 - Recording the generated CCs into Logic regions. Logic does not record MIDI FX output; the
   IAC-bus workaround is documented in step 7.1.
 
@@ -303,7 +306,7 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
       ✅ The Mac app is the test host: "preview the plug-in's panel" opens the panel on the real
       engine clocked at 130 bpm (no MIDI), and `"op1 lfo hero" --panel-snapshot <name>.png
       [--size WxH] [--slot N]` writes a PNG into the app's sandbox tmp
-      (`~/Library/Containers/com.andrewralon.op1-lfo-hero.mac/Data/tmp/`) and quits. Checked at
+      (`~/Library/Containers/com.andrewralon.op1-lfo-hero/Data/tmp/`) and quits. Checked at
       600×380, 780×460 (default) and 1100×650. iPad: not yet (needs an iOS host; see 2.7/3.3).
 - [ ] 5.4 🙋 Review the screenshots and a hands-on session in Logic.
       Round 1 (2026-11-28): works in Logic. Changes asked for, done: no title of our own (Logic
@@ -337,14 +340,14 @@ Legend: 🤖 Claude, unattended · 🙋 you · ✋ **gate**: Claude stops and wa
 
 ### Phase 6: native macOS — **promoted to primary (D5), done before phase 3** (🤖)
 
-✅ 2026-11-27: targets `OP1LFOHeroMac` (container app "op1 lfo hero", `com.andrewralon.op1-lfo-hero.mac`, a page of
+✅ 2026-11-27: targets `OP1LFOHeroMac` (container app "op1 lfo hero", `com.andrewralon.op1-lfo-hero`, the same ID as the iOS app (universal purchase), a page of
 Logic instructions) and `OP1LFOHeroMacAU` (`….mac.au`, the same sources, sandboxed, hardened runtime, macOS 14+);
 scheme `op1-lfo-hero-mac`. Launching the app registers the plug-in; `auval -v aumi olfh Arln` → **AU VALIDATION
 SUCCEEDED**. The iOS build's registration on this Mac was removed (`pluginkit -r`) so only one copy has the codes.
 
 - [x] 6.1 🤖 A macOS app target (a small container app: "open logic, find op1 lfo hero under
       MIDI FX") embedding the same extension sources.
-- [ ] 6.2 🙋 Distribution choice: Mac App Store (a second listing, or universal purchase) vs
+- [x] 6.2 🙋 Distribution choice: **Mac App Store, universal purchase** (decided 2026-11-30): the Mac app reuses the iOS app's bundle ID (`com.andrewralon.op1-lfo-hero`; the Mac extension stays `….mac.au`), so macOS is added to the existing App Store Connect record. Not taken: a second listing; 
       Developer ID + notarization (a direct download).
 - [x] 6.3 🤖 Build, `auval` ✅; then 🙋 the Logic Mac test from 3.2.
 
@@ -353,8 +356,16 @@ SUCCEEDED**. The iOS build's registration on this Mac was removed (`pluginkit -r
 - [ ] 7.1 🤖 README section, in-app help copy ("use it in logic"), a CLAUDE.md section for the
       extension (targets, codes, the address contract, how to run `auval`), `FEATURES.md`
       entries, and the IAC-bus recipe for recording the CCs.
+      ⏸ 2026-11-30: `CLAUDE.md` ("Audio Unit plug-in"), the README section, `ios/README.md`, the
+      Logic troubleshooting in `docs/support.html` and `SHIPPING.md` section 8 are done. The Mac
+      app's own instructions already cover "use it in logic". Left: the iOS in-app help (wait for
+      the iPad test), `FEATURES.md` entries, and the IAC-bus recipe (not yet tried in Logic).
 - [ ] 7.2 🤖 Fastfile: add the extension's app identifier to the `match` calls; check that
       `build_app` exports both profiles.
+      ⏸ 2026-11-30, not yet run: the `Matchfile` lists `….au`, and `match` hands `build_app` the
+      profile for each identifier it lists. The iOS lanes now pass `target: "op1-lfo-hero"` to
+      `get_version_number`, which asks which target to use once a project has several. A
+      `fastlane mac beta` lane builds and uploads the Mac app (automatic signing).
 - [ ] 7.3 🙋 App Store Connect: the "available on Mac" toggle (if D5 holds), a "What's New" text,
       new screenshots per `SHIPPING.md`.
 - [ ] 7.4 🙋 TestFlight build → Logic for iPad and Logic Mac retest → submit.

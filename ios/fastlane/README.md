@@ -89,6 +89,19 @@ Full release: build + upload metadata + screenshots + submit for review
 
 ----
 
+
+## Mac
+
+### mac beta
+
+```sh
+[bundle exec] fastlane mac beta
+```
+
+Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<build> (not yet run)
+
+----
+
 This README.md is auto-generated and will be re-generated every time [_fastlane_](https://fastlane.tools) is run.
 
 More information about _fastlane_ can be found on [fastlane.tools](https://fastlane.tools).

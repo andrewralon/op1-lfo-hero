@@ -1,5 +1,5 @@
 git_url(ENV["MATCH_GIT_URL"])
 storage_mode("git")
 type("appstore")
-app_identifier(["com.andrewralon.op1-lfo-hero"])
+app_identifier(["com.andrewralon.op1-lfo-hero", "com.andrewralon.op1-lfo-hero.au"])
 username(ENV["APPLE_ID"])

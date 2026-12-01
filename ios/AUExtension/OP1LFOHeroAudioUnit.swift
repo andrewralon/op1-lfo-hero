@@ -199,23 +199,58 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
     // MARK: State
 
     /// The parameters by address, plus a schema version. Addresses are frozen (LfoParamAddress).
+    ///
+    /// Without the base class's own copy of the parameters (`data`): it is serialised by the
+    /// parameter tree's *layout*, and restoring it into a tree laid out differently (a parameter
+    /// moved into a group) throws inside `AUAudioUnit.setFullState`, which crashed the plug-in on
+    /// opening a saved Logic project. The values are all in `op1lfohero.params`, by address.
+    private static let baseParameterData = "data"
+
     public override var fullState: [String: Any]? {
         get {
             var state = super.fullState ?? [:]
+            state[Self.baseParameterData] = nil
             var params: [String: NSNumber] = [:]
             for p in tree.allParameters { params[String(p.address)] = NSNumber(value: p.value) }
-            state["op1lfohero.version"] = 1
+            state["op1lfohero.version"] = LfoStateMigration.currentVersion
             state["op1lfohero.params"] = params
             return state
         }
         set {
-            super.fullState = newValue
+            // Strip `data` (above): states saved before this fix still carry it.
+            var base = newValue
+            base?[Self.baseParameterData] = nil
+            super.fullState = base
             guard let params = newValue?["op1lfohero.params"] as? [String: Any] else { return }
+            var values: [UInt64: Float] = [:]
             for (key, value) in params {
-                guard let address = UInt64(key), let p = tree.parameter(withAddress: address),
-                      let n = value as? NSNumber else { continue }
-                p.value = n.floatValue
+                guard let address = UInt64(key), let n = value as? NSNumber else { continue }
+                values[address] = n.floatValue
             }
+            let version = (newValue?["op1lfohero.version"] as? NSNumber)?.intValue ?? 1
+            if version < 2, let mode = values[LfoParamAddress.clockMode],
+               let ratio = values[LfoParamAddress.clockRatio] {
+                let clock = LfoStateMigration.clockFromV1(mode: mode, ratio: ratio)
+                values[LfoParamAddress.clockMode] = clock.choice
+                values[LfoParamAddress.clockRatio] = clock.ratio
+            }
+            if version < 4 {   // param indices: see LfoStateMigration
+                for slot in 0..<LfoKernel.capacity {
+                    for device in LfoParamTable.devices.indices {
+                        let address = LfoParamAddress.slot(slot, LfoParamAddress.Slot.param(forDevice: device))
+                        guard let old = values[address] else { continue }
+                        if let new = LfoStateMigration.param(fromVersion: version, device: device, index: old) {
+                            values[address] = new
+                        } else {
+                            values[address] = LfoParamDefaults.value(address)
+                            if device == Int(values[LfoParamAddress.device] ?? 0) {
+                                values[LfoParamAddress.slot(slot, LfoParamAddress.Slot.on)] = 0
+                            }
+                        }
+                    }
+                }
+            }
+            for (address, value) in values { tree.parameter(withAddress: address)?.value = value }
         }
     }
 }
@@ -239,33 +274,44 @@ enum LfoParameterTree {
                                             dependentParameters: nil)
         }
 
+        // In the panel's order, so a host's generic view (Logic: Controls) reads the same way:
+        // the header, the lfos, the footer. Only the order and names are free to change; the
+        // identifiers and addresses are frozen.
         var nodes: [AUParameterNode] = [
             menu("device", "device", LfoParamAddress.device, LfoParamNames.devices),
             menu("clockMode", "lfo clock", LfoParamAddress.clockMode, LfoParamNames.clockModes),
-            menu("clockRatio", "clock ratio", LfoParamAddress.clockRatio, LfoClockSettings.ratios.map(\.label)),
             number("fixedBpm", "fixed bpm", LfoParamAddress.fixedBpm,
                    AUValue(TempoLimits.min), AUValue(TempoLimits.max), .BPM),
-            menu("whenStopped", "when stopped", LfoParamAddress.whenStopped, LfoParamNames.whenStopped),
-            menu("onStop", "on stop", LfoParamAddress.onStop, LfoParamNames.onStop),
+            number("fixedBeats", "fixed signature beats", LfoParamAddress.fixedBeats, 1, 16, .indexed),
+            menu("fixedUnit", "fixed signature unit", LfoParamAddress.fixedUnit, LfoParamNames.fixedUnits),
+            menu("clockRatio", "multiplier", LfoParamAddress.clockRatio, LfoClockSettings.ratios.map(\.label)),
         ]
         typealias F = LfoParamAddress.Slot
         for s in 0..<LfoKernel.capacity {
             let n = s + 1
             let a = { LfoParamAddress.slot(s, $0) }
+            // The editor's order: on, track (whose second click inverts), param, wave, rate,
+            // mode, center, depth.
             nodes.append(AUParameterTree.createGroup(withIdentifier: "lfo\(n)", name: "lfo \(n)", children: [
                 menu("lfo\(n)On", "\(n) on", a(F.on), ["off", "on"]),
                 menu("lfo\(n)Track", "\(n) track", a(F.track), LfoParamNames.tracks),
+                menu("lfo\(n)Invert", "\(n) invert", a(F.invert), ["off", "on"]),
                 menu("lfo\(n)Param", "\(n) op1 param", a(F.param), LfoParamNames.params(device: 0)),
                 menu("lfo\(n)ParamTX6", "\(n) tx6 param", a(F.paramTX6), LfoParamNames.params(device: 1)),
                 menu("lfo\(n)ParamTP7", "\(n) tp7 param", a(F.paramTP7), LfoParamNames.params(device: 2)),
                 menu("lfo\(n)Wave", "\(n) wave", a(F.wave), LfoParamNames.waves),
                 menu("lfo\(n)Rate", "\(n) rate", a(F.rate), LfoParamNames.rates),
+                menu("lfo\(n)Mode", "\(n) mode", a(F.mode), LfoParamNames.modes),
                 number("lfo\(n)Center", "\(n) center", a(F.center), 0, 99, .generic),
                 number("lfo\(n)Depth", "\(n) depth", a(F.depth), 0, 99, .generic),
-                menu("lfo\(n)Invert", "\(n) invert", a(F.invert), ["off", "on"]),
-                menu("lfo\(n)Mode", "\(n) mode", a(F.mode), LfoParamNames.modes),
             ]))
         }
+        // A group, so it lists after the lfos as the panel's footer does: hosts list a tree's
+        // loose parameters before its groups.
+        nodes.append(AUParameterTree.createGroup(withIdentifier: "stop", name: "stop", children: [
+            menu("whenStopped", "when stopped", LfoParamAddress.whenStopped, LfoParamNames.whenStopped),
+            menu("onStop", "on stop", LfoParamAddress.onStop, LfoParamNames.onStop),
+        ]))
 
         let tree = AUParameterTree.createTree(withChildren: nodes)
         // Defaults first, before any observer is attached (the core already holds them).
@@ -304,16 +350,19 @@ extension OP1LFOHeroAudioUnit: LfoPanelSource {
                 ? "no transport: set when stopped to free-run"
                 : "stopped: press play in your host"
         }
-        // The host has not called render yet, so there is no tempo or MIDI out to report.
+        // The host has not called render yet, so there is no MIDI out to report. The tempo and
+        // time signature are in the header; only whether anything can reach the device is here
+        // (no MIDI out usually means the plug-in is not on an External Instrument's strip).
         if h.renders == 0 { return LfoPanelStatus(alert: alert, detail: "") }
-        let meter = h.meterNumerator > 0 ? " \(h.meterNumerator)/\(h.meterDenominator)" : ""
-        let detail = "host \(String(format: "%.2f", h.lastTempo)) bpm\(meter) · midi out "
-            + (h.hasMidiOut ? "connected" : "none") + " · sent \(h.sent)"
-        return LfoPanelStatus(alert: alert, detail: detail)
+        return LfoPanelStatus(alert: alert, detail: h.hasMidiOut ? "midi out connected" : "no midi out")
     }
 
-    /// For the 1 s log line, with the raw beat and downbeat (to check a host's beat units).
+    /// For the 1 s log line: the footer plus the host's tempo, what was sent, and the raw beat
+    /// and downbeat (to check a host's beat units).
     var statusLine: String {
-        panelStatus.line + String(format: " · beat %.3f · bar from %.3f", host.lastBeat, host.lastBarStart)
+        let h = host
+        let meter = h.meterNumerator > 0 ? " \(h.meterNumerator)/\(h.meterDenominator)" : ""
+        return panelStatus.line + String(format: " · host %.2f bpm", h.lastTempo) + meter
+            + " · sent \(h.sent)" + String(format: " · beat %.3f · bar from %.3f", h.lastBeat, h.lastBarStart)
     }
 }
