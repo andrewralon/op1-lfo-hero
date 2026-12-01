@@ -30,16 +30,17 @@ private struct InstructionsView: View {
     // Instrument") for the slot names and menu paths, and a real session for the rest (the
     // restart, the Stereo submenu, the "OP-1" port name, Controls in the View menu). The traps:
     // an external MIDI track has no MIDI FX slot, and the white box at the top of a strip is
-    // the patch Setting menu, not the instrument slot.
+    // the patch Setting menu, not the instrument slot. The window keeps the steps short; those
+    // traps are explained on the support page (docs/support.html).
     private let steps = [
         "connect your op-1 field, tx-6 or tp-7 by usb.",
-        "first time only: quit and reopen logic pro, so it finds the new plug-in.",
-        "create a software instrument track. (not an external midi track — those have no midi fx slot.)",
-        "show its channel strip: press i for the inspector (the strip is below the track settings) or x for the mixer.",
-        "click the instrument slot — the coloured box named after the instrument, such as \"e-piano\"; the mixer labels that row input. not the white setting box at the top. choose utility → external instrument → stereo.",
-        "in the external instrument window, set midi destination to your device (the op-1 is listed as \"op-1\") and midi channel to all.",
-        "on the same channel strip, click the midi fx slot — the space between the eq and the instrument slot — and choose audio units → andrew ralon → op1 lfo hero.",
-        "press play. the plug-in window shows the lfos: click a row to edit it, click its dot to turn it on or off. logic's own list of every setting is in the view menu of the plug-in window's header (it shows the zoom, such as 138%) → controls.",
+        "first time: quit and reopen logic pro to load the plug-in.",
+        "create a software instrument track.",
+        "show its channel strip: press i for the inspector or x for the mixer.",
+        "click the instrument slot and choose utility → external instrument → stereo.",
+        "in the external instrument window, set midi destination to your device and midi channel to all.",
+        "on the channel strip, click the midi fx slot and choose audio units → andrew ralon → op1 lfo hero.",
+        "edit the lfos in the plug-in window. press play to send them to your device.",
     ]
 
     var body: some View {
@@ -57,13 +58,9 @@ private struct InstructionsView: View {
                     Text(step).wraps()
                 }
             }
-            Text("if it is not listed: logic pro → settings → plug-in manager → reset & rescan selection.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .wraps()
             Divider()
-            Button("preview the plug-in's panel") { openWindow(id: "panel") }
-            Text("the preview runs the real lfo engine at 130 bpm, but sends no midi.")
+            Button("preview the plug-in") { openWindow(id: "panel") }
+            Text("the preview does not send any midi.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .wraps()

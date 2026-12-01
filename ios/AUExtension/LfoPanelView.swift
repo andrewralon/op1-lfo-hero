@@ -440,7 +440,12 @@ private struct FixedBpmField: View {
     }
 
     private func nudge(_ delta: Float) {
-        model.choose(a, Int(Self.clamp(bpm + delta)))
+        // While the box is being typed in, it shows `text`, not the model, and the buttons do
+        // not take focus from it: step from what is typed and show the result there too.
+        let base = editing ? (Float(text.trimmingCharacters(in: .whitespaces)) ?? bpm) : bpm
+        let v = Self.clamp(base.rounded() + delta)
+        if editing { text = String(Int(v)) }
+        model.choose(a, Int(v))
     }
 
     private func commit() {
