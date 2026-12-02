@@ -23,6 +23,7 @@ struct AppRootView: View {
                 // After the fade, not during it. MIDI auto-connect carries on underneath.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     tour.startIfNeeded(caps: appState.tourCaps)
+                    appState.startScreenshotDemoIfRequested()
                 }
             }
         }

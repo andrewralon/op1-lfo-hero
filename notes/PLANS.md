@@ -37,13 +37,13 @@ purchase: one listing, one purchase), and **iOS and Mac always carry the same ve
 | **iOS / iPadOS build** | the app (shipped, 1.1.1 is live) | the iOS plug-in, embedded in the app: built, **untested on the iPad** (B) |
 | **macOS build** | the Mac app becomes **the full app** (A): today it is only the Logic setup page | the Mac plug-in, embedded in the Mac app: ✅ **done**, passed in Logic 2026-12-01 |
 
-**Next step:** A6 (tests and Mac screenshots). A1-A5 done; their hardware checks are collected in A7.
+**Next step:** A7 🙋 (your hands-on on the Mac with the OP-1). A1-A6 done; every check that needs hardware is collected in A7.
 
 | track | what | status |
 |---|---|---|
 | — | Mac plug-in: panel controls, lfo clock (project / fixed / multiplier), signature, saved-state migration, tempo and undrivable params left out | ✅ PR #7 merged into `feature/auv3-plugin` 2026-12-01; Logic checks 1-9 passed |
 | — | versions synced at 1.2.0 (every target, plug-in integer 66048) | ✅ `23a0f7e`, on `feature/mac-universal-purchase`; goes into `feature/auv3-plugin` with the next PR |
-| A | the full Mac app (phase 8) | 🟡 A1-A4 done: the whole app runs as a native Mac app (menus, sheets, wording), sends MIDI over USB, Logic steps and preview in the Help menu, warns when the plug-in drives the same device; A6 next |
+| A | the full Mac app (phase 8) | 🟡 A1-A4 done: the whole app runs as a native Mac app (menus, sheets, wording), sends MIDI over USB, Logic steps and preview in the Help menu, warns when the plug-in drives the same device; tests run on the Mac; Mac screenshots made; A7 (hands-on) next |
 | B | the iOS plug-in on the iPad (2.7, 3.1, 3.3, 7.1's iOS help) | ☐ needs a host (B1) |
 | C | release: App Store Connect, screenshots, TestFlight, submit (phase 7, `SHIPPING.md` 8) | 🟡 C1-C2 done, C3 next once A and B are far enough along |
 
@@ -128,8 +128,13 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       Measured: the app side end to end (`notifyutil -p` as the plug-in, the fake OP-1 connected):
       the warning shows, and goes ~3 s after the posts stop. **To A7:** that the sandboxed
       plug-in in Logic may post (Logic playing + the app open).
-- [ ] A6 🤖 Tests: the unit tests also run for the Mac target where they touch shared code;
-      Mac screenshots (16:10) generated, as `capture_screenshots.sh` does for iOS.
+- [x] A6 🤖 Tests: the unit tests also run for the Mac target where they touch shared code;
+      Mac screenshots (16:10) generated, as `capture_screenshots.sh` does for iOS. Done 2026-12-02:
+      - `op1-lfo-heroMacTests`: the same 9 test files, hosted by the Mac app, in the Mac scheme.
+        372 pass on the Mac (one needed the "click" wording) and on iOS.
+      - `ios/fastlane/capture_mac_screenshots.sh`: the six shots of the iOS set at 2560×1600 into
+        `ios/fastlane/screenshots_mac/en-US/` (main, LFOs, help, settings, TX-6, TP-7), using
+        `--uitest-demo-lfos` in place of taps. Looked at: all six right. Uploading is C5.
 - [ ] A7 🙋 Hands-on on the Mac with the OP-1 (and the TX-6 / TP-7 if at hand): connect (USB and
       Bluetooth, and the device picker), LFOs reaching the device, clock both ways, transport,
       the A5 warning (Logic playing the plug-in on the OP-1 while the app is connected to it),

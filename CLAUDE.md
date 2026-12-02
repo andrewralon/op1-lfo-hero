@@ -469,6 +469,13 @@ Capture at each device's **native** resolution, and fill every slot App Store Co
 replaces `ios/fastlane/screenshots/en-US/` (never a half-updated set). Look at every image in
 `/tmp/claude-ss/` afterwards, then `cd ios && fastlane upload_media overwrite:false`.
 
+**Mac App Store screenshots:** `ios/fastlane/capture_mac_screenshots.sh` makes the same six shots
+from the Mac app at 2560×1600 (16:10) into `ios/fastlane/screenshots_mac/en-US/`, kept apart from
+the iOS set. The Mac app has no UI tests, so each shot is a launch with flags (`--uitest-demo-lfos`
+starts the two LFOs, `--uitest-open help|settings`); the window is captured by id, so nothing takes
+the focus, but the screen must be awake. It overwrites the Mac app's own saved settings, as the iOS
+tests do in the simulator.
+
 | Slot (App Store Connect name) | Simulator | Pixels | Set |
 |---|---|---|---|
 | iPhone Dynamic Island (medium) — **required** | `iPhone 17` | 1206×2622 | `APP_IPHONE_61` |
@@ -607,6 +614,18 @@ xcodebuild test \
   -destination 'id=<simulator-udid>' \
   -only-testing:op1-lfo-heroTests 2>&1 | grep -E "error:|Executed .* tests"
 ```
+
+The same test files also run **on the Mac** (`op1-lfo-heroMacTests`, hosted by the Mac app, in the
+`op1-lfo-hero-mac` scheme), which is where the `#if os(macOS)` branches and macOS framework
+behaviour get tested. Run both after touching shared code:
+
+```bash
+xcodebuild test -project op1-lfo-hero.xcodeproj -scheme op1-lfo-hero-mac \
+  -destination 'platform=macOS,arch=arm64' -only-testing:op1-lfo-heroMacTests 2>&1 | grep -E "error:|Executed .* tests"
+```
+
+Text that names a gesture differs by platform ("tap" / "click", `GestureWord`): compare against
+`"\(GestureWord.tap) …"` in a test, not a literal.
 
 **A launch failure is not a test failure — just rerun.** This appears intermittently and has
 nothing to do with the code:

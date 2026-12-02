@@ -831,6 +831,32 @@ final class AppState: ObservableObject {
         return RATE_TICKS[lfoRate] ?? (4 * PPQN)
     }
 
+    /// `--uitest-demo-lfos`: start the two LFOs the App Store screenshots show, as
+    /// `ScreenshotTests` builds them by tapping (the Mac app has no UI tests; its screenshots use
+    /// this). 4-track devices: track 1 volume square, then tracks 2 + 4 (inverted) pan sine;
+    /// 6-track: track 1 volume square, then tracks 3 + 5 (inverted) volume sine.
+    func startScreenshotDemoIfRequested() {
+        guard CommandLine.arguments.contains("--uitest-demo-lfos") else { return }
+        lfoWave = .square
+        lfoRate += 2
+        lfoDepth = 10
+        lfoStart(loop: true)
+        cycleTrack(1); cycleTrack(1)                 // on -> inverted -> off
+        if profile.trackCount <= 4 {
+            cycleTrack(2)
+            cycleTrack(4); cycleTrack(4)             // inverted
+            if let pan = profile.params.first(where: { $0.role == .pan }) { lfoParam = pan }
+            lfoCenter = 50
+        } else {
+            cycleTrack(3)
+            cycleTrack(5); cycleTrack(5)             // inverted
+        }
+        lfoWave = .sine
+        lfoRate += 2
+        lfoDepth = 30
+        lfoStart(loop: true)
+    }
+
     func lfoStart(loop: Bool) {
         let period = FREE_RATE_SECONDS[lfoRate]
         let rt: Int
