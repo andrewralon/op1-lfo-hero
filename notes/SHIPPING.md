@@ -133,7 +133,10 @@ ships the same version, even with no changes of its own. `CLAUDE.md` ("Audio Uni
       `match` read-only. (The Mac targets sign automatically; Xcode creates their profiles.)
       Done 2026-12-01: registered through the App Store Connect API (platform universal, no
       capabilities), and the `.au` development and App Store profiles are in match.
-- [ ] App Store Connect → the app → add the **macOS** platform to the existing record.
+- [x] App Store Connect → the app → add the **macOS** platform to the existing record.
+      Done 2026-12-02 through the API (`Spaceship::ConnectAPI.post_app_store_version`, platform
+      `MAC_OS`, `versionString` 1.2.0): it shows as "Prepare for Submission", invisible to customers
+      until submitted, approved and released. (Spaceship's `App` has no `create_version!`.)
 - [ ] Pricing and Availability: turn off "iPhone and iPad apps on Apple silicon Macs", so a Mac
       never gets the iPad build (a second copy of the same plug-in codes) next to the Mac one.
 - [ ] Decide whether the iOS plug-in ships in the next iOS release. It is in the iOS app on this

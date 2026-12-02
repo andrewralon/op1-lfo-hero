@@ -45,7 +45,7 @@ purchase: one listing, one purchase), and **iOS and Mac always carry the same ve
 | — | versions synced at 1.2.0 (every target, plug-in integer 66048) | ✅ `23a0f7e`, on `feature/mac-universal-purchase`; goes into `feature/auv3-plugin` with the next PR |
 | A | the full Mac app (phase 8) | 🟡 A1-A4 done: the whole app runs as a native Mac app (menus, sheets, wording), sends MIDI over USB, Logic steps and preview in the Help menu, warns when the plug-in drives the same device; tests run on the Mac; Mac screenshots made; A7 (hands-on) next |
 | B | the iOS plug-in on the iPad (2.7, 3.1, 3.3, 7.1's iOS help) | ☐ needs a host (B1) |
-| C | release: App Store Connect, screenshots, TestFlight, submit (phase 7, `SHIPPING.md` 8) | 🟡 C1-C2 done, C3 next once A and B are far enough along |
+| C | release: App Store Connect, screenshots, TestFlight, submit (phase 7, `SHIPPING.md` 8) | 🟡 C1-C3 done (macOS 1.2.0 is on the record, unsubmitted); C4 onwards once A and B are far enough along |
 
 Order: A and B can overlap (B mostly waits on you); C3 onwards waits for both, because both
 platforms submit 1.2.0 together. Branches: work continues on `feature/mac-universal-purchase`,
@@ -157,8 +157,9 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
 
 - [x] C1 🤖 Developer portal: App ID `com.andrewralon.op1-lfo-hero.au` registered (API, 2026-12-01).
 - [x] C2 🤖 `fastlane ios certs`: the `.au` development and App Store profiles are in match.
-- [ ] C3 🤖 App Store Connect: add the **macOS** platform to the record, version **1.2.0** (no
-      submission; invisible until submitted). Can be done any time.
+- [x] C3 🤖 App Store Connect: add the **macOS** platform to the record, version **1.2.0** (no
+      submission; invisible until submitted). Can be done any time. Done 2026-12-02 (API): macOS
+      1.2.0 "Prepare for Submission"; the iOS versions unchanged.
 - [ ] C4 🙋 Pricing and Availability: turn **off** "iPhone and iPad apps on Apple silicon Macs"
       (a Mac must never get the iPad build: a second copy of the plug-in codes).
 - [ ] C5 🤖 Versions (done: 1.2.0 everywhere), "What's New" for both platforms, the macOS
