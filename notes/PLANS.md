@@ -37,13 +37,13 @@ purchase: one listing, one purchase), and **iOS and Mac always carry the same ve
 | **iOS / iPadOS build** | the app (shipped, 1.1.1 is live) | the iOS plug-in, embedded in the app: built, **untested on the iPad** (B) |
 | **macOS build** | the Mac app becomes **the full app** (A): today it is only the Logic setup page | the Mac plug-in, embedded in the Mac app: ✅ **done**, passed in Logic 2026-12-01 |
 
-**Next step:** A3 (MIDI on the Mac). A1 and A2 done 2026-12-01/02.
+**Next step:** A4 (the Logic steps and preview windows, launch-window fix). A1-A3 done; A3's hardware checks moved into A7.
 
 | track | what | status |
 |---|---|---|
 | — | Mac plug-in: panel controls, lfo clock (project / fixed / multiplier), signature, saved-state migration, tempo and undrivable params left out | ✅ PR #7 merged into `feature/auv3-plugin` 2026-12-01; Logic checks 1-9 passed |
 | — | versions synced at 1.2.0 (every target, plug-in integer 66048) | ✅ `23a0f7e`, on `feature/mac-universal-purchase`; goes into `feature/auv3-plugin` with the next PR |
-| A | the full Mac app (phase 8) | 🟡 A1-A2 done: the whole app runs as a native Mac app, with Mac menus, sheets and wording; A3 (MIDI) next |
+| A | the full Mac app (phase 8) | 🟡 A1-A3 done: the whole app runs as a native Mac app (menus, sheets, wording) and sends MIDI over USB; A4 next |
 | B | the iOS plug-in on the iPad (2.7, 3.1, 3.3, 7.1's iOS help) | ☐ needs a host (B1) |
 | C | release: App Store Connect, screenshots, TestFlight, submit (phase 7, `SHIPPING.md` 8) | 🟡 C1-C2 done, C3 next once A and B are far enough along |
 
@@ -97,17 +97,32 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
         loading Accessibility". Not a test failure.)
       Moved to A7's fixes, after the hands-on: scroll wheel on the knobs, faders and value boxes,
       as the plug-in has.
-- [ ] A3 🤖 MIDI on the Mac: USB via CoreMIDI (works in the sandbox, measured from the plug-in);
+- [x] A3 🤖 MIDI on the Mac: USB via CoreMIDI (works in the sandbox, measured from the plug-in);
       Bluetooth MIDI needs the `com.apple.security.device.bluetooth` entitlement and a usage
-      string. Clock master and slave as on iOS.
+      string. Clock master and slave as on iOS. Done 2026-12-02, without hardware:
+      - USB send path measured with `tools/midi/fakedevice` (a virtual port named "OP-1 loopback
+        test"): the Mac app connected by itself, the status bar read "op-1 loopback test (usb)",
+        and it sent clock at exactly its 100.00 bpm; nothing else unprompted, as on iOS.
+      - The status bar no longer names other apps' virtual ports ("akai network - midi") as
+        found devices: on the Mac an endpoint with no device behind it is skipped there (still
+        offered in the device picker). iOS unchanged.
+      - Bluetooth: with the entitlement and usage string, the app scans ("scanning…") in the
+        sandbox.
+      **To A7 (needs the OP-1):** clock in (the app following the device), LFO CCs reaching it,
+        BLE MIDI connecting, the device picker. Same CoreMIDI/CoreBluetooth code as iOS, so the
+        risk is low; the checks couldn't be automated without taking over the screen (the
+        settings are in the keychain, and a background-launched app shows no windows to
+        accessibility).
 - [ ] A4 🤖 The Logic setup page and the panel preview move into the app's menus (e.g. Help →
       "use it in logic pro"); launching the app still registers the plug-in.
 - [ ] A5 🤖 Guard: the app and the plug-in must not both drive the same device (duplicate CCs,
       two clocks). At least a warning; design in phase 8.
 - [ ] A6 🤖 Tests: the unit tests also run for the Mac target where they touch shared code;
       Mac screenshots (16:10) generated, as `capture_screenshots.sh` does for iOS.
-- [ ] A7 🙋 Hands-on on the Mac with the OP-1 (and the TX-6 / TP-7 if at hand): connect, LFOs,
-      clock both ways, transport, the tutorial, help and settings. Then a round of fixes.
+- [ ] A7 🙋 Hands-on on the Mac with the OP-1 (and the TX-6 / TP-7 if at hand): connect (USB and
+      Bluetooth, and the device picker), LFOs reaching the device, clock both ways, transport,
+      the tutorial, help and settings, the menus (⌘, and Help). Then a round of fixes, including
+      scroll-wheel support on knobs, faders and value boxes if it is missed.
 
 ### B. The iOS plug-in on the iPad
 
