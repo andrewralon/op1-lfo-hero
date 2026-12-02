@@ -11,9 +11,8 @@ struct OP1LFOHeroMacApp: App {
 
     init() {
         // No AppKit window restoration. SwiftUI still reopens whichever of its windows was open
-        // at the last quit (measured 2026-12-01: quitting with only the preview open brings back
-        // only the preview), so the first scene is what opens on a first launch only. A4 fixes
-        // that; until then the Window menu lists the main window.
+        // at the last quit (measured 2026-12-01: quitting with only the preview open brought back
+        // only the preview), so `bringsBackMainWindowAtLaunch` makes sure the app comes too.
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
     }
 
@@ -28,16 +27,19 @@ struct OP1LFOHeroMacApp: App {
                 .environment(\.horizontalSizeClass, .regular)
                 // Landscape-shaped, never smaller than the layout can fit (tuned in A2).
                 .frame(minWidth: 1000, idealWidth: 1280, minHeight: 640, idealHeight: 800)
+                .onAppear { LaunchWindows.mainAppeared = true }
         }
         .commands { AppCommands(app: appState) }
 
         Window("op1 lfo hero - logic pro setup", id: "instructions") {
             InstructionsView()
+                .bringsBackMainWindowAtLaunch()
         }
         .windowResizability(.contentSize)
 
         Window("op1 lfo hero - plug-in preview", id: "panel") {
             PanelPreviewView()
+                .bringsBackMainWindowAtLaunch()
         }
     }
 }
@@ -71,6 +73,35 @@ private struct AppCommands: Commands {
         app.showSettings = false
         open()
     }
+}
+
+/// SwiftUI reopens the windows that were open at the last quit, and only those. Quitting with only
+/// the plug-in preview (or the Logic steps) open would bring back only that window, with the app
+/// itself nowhere. So a secondary window that opens at launch, without the main window, brings
+/// the main window too. Later (opening the preview from the Help menu with the main window
+/// closed) it leaves things alone.
+enum LaunchWindows {
+    static var mainAppeared = false
+    static let launchedAt = Date()
+}
+
+private struct BringsBackMainWindowAtLaunch: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            // Restored windows appear together; give the main one a moment before deciding.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                guard !LaunchWindows.mainAppeared,
+                      Date().timeIntervalSince(LaunchWindows.launchedAt) < 5 else { return }
+                openWindow(id: "main")
+            }
+        }
+    }
+}
+
+private extension View {
+    func bringsBackMainWindowAtLaunch() -> some View { modifier(BringsBackMainWindowAtLaunch()) }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {

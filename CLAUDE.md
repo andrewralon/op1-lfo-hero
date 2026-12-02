@@ -51,7 +51,7 @@ Instrument on the same channel strip). The history, decisions and test results a
 
 | Target | Bundle ID | What it is |
 |---|---|---|
-| `OP1LFOHeroMac` | `com.andrewralon.op1-lfo-hero` | the Mac app: the iOS app's `Sources/` compiled for the Mac (1.2.0, in progress; `notes/PLANS.md` phase 8), plus the Logic steps and a panel preview in their own windows; launching it registers the plug-in. **Same bundle ID as the iOS app on purpose** (universal purchase: one App Store record) |
+| `OP1LFOHeroMac` | `com.andrewralon.op1-lfo-hero` | the Mac app: the iOS app's `Sources/` compiled for the Mac (1.2.0, in progress; `notes/PLANS.md` phase 8), plus the Logic steps and a panel preview in their own windows (Help menu); launching it registers the plug-in. **Same bundle ID as the iOS app on purpose** (universal purchase: one App Store record) |
 | `OP1LFOHeroMacAU` | `com.andrewralon.op1-lfo-hero.mac.au` | the macOS plug-in, embedded in `OP1LFOHeroMac` |
 | `OP1LFOHeroAU` | `com.andrewralon.op1-lfo-hero.au` | the iOS plug-in, embedded in the iOS app (not yet tested on the iPad) |
 

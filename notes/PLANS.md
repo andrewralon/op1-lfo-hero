@@ -37,13 +37,13 @@ purchase: one listing, one purchase), and **iOS and Mac always carry the same ve
 | **iOS / iPadOS build** | the app (shipped, 1.1.1 is live) | the iOS plug-in, embedded in the app: built, **untested on the iPad** (B) |
 | **macOS build** | the Mac app becomes **the full app** (A): today it is only the Logic setup page | the Mac plug-in, embedded in the Mac app: ✅ **done**, passed in Logic 2026-12-01 |
 
-**Next step:** A4 (the Logic steps and preview windows, launch-window fix). A1-A3 done; A3's hardware checks moved into A7.
+**Next step:** A5 (the app and the plug-in must not both drive one device). A1-A4 done; A3's hardware checks moved into A7.
 
 | track | what | status |
 |---|---|---|
 | — | Mac plug-in: panel controls, lfo clock (project / fixed / multiplier), signature, saved-state migration, tempo and undrivable params left out | ✅ PR #7 merged into `feature/auv3-plugin` 2026-12-01; Logic checks 1-9 passed |
 | — | versions synced at 1.2.0 (every target, plug-in integer 66048) | ✅ `23a0f7e`, on `feature/mac-universal-purchase`; goes into `feature/auv3-plugin` with the next PR |
-| A | the full Mac app (phase 8) | 🟡 A1-A3 done: the whole app runs as a native Mac app (menus, sheets, wording) and sends MIDI over USB; A4 next |
+| A | the full Mac app (phase 8) | 🟡 A1-A4 done: the whole app runs as a native Mac app (menus, sheets, wording), sends MIDI over USB, Logic steps and preview in the Help menu; A5 next |
 | B | the iOS plug-in on the iPad (2.7, 3.1, 3.3, 7.1's iOS help) | ☐ needs a host (B1) |
 | C | release: App Store Connect, screenshots, TestFlight, submit (phase 7, `SHIPPING.md` 8) | 🟡 C1-C2 done, C3 next once A and B are far enough along |
 
@@ -113,8 +113,12 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
         risk is low; the checks couldn't be automated without taking over the screen (the
         settings are in the keychain, and a background-launched app shows no windows to
         accessibility).
-- [ ] A4 🤖 The Logic setup page and the panel preview move into the app's menus (e.g. Help →
-      "use it in logic pro"); launching the app still registers the plug-in.
+- [x] A4 🤖 The Logic setup page and the panel preview move into the app's menus (e.g. Help →
+      "use it in logic pro"); launching the app still registers the plug-in. Done 2026-12-02:
+      both are under Help (added in A2). SwiftUI reopens only the windows open at the last quit,
+      so a secondary window that opens at launch without the main window now brings the main
+      window too (`bringsBackMainWindowAtLaunch`). Tested: preview opened from Help, main window
+      closed, quit, relaunch → both windows.
 - [ ] A5 🤖 Guard: the app and the plug-in must not both drive the same device (duplicate CCs,
       two clocks). At least a warning; design in phase 8.
 - [ ] A6 🤖 Tests: the unit tests also run for the Mac target where they touch shared code;
