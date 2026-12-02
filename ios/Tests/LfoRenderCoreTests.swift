@@ -435,4 +435,17 @@ final class LfoRenderCoreTests: XCTestCase {
         }
         XCTAssertGreaterThan(cc46, 10)
     }
+
+    /// The app warns while a plug-in sends to its device (A5). A post counts for 3 s, and the
+    /// notification name is shared by separately shipped binaries (app and plug-in), so it is
+    /// frozen like a parameter address.
+    func testPluginPresenceExpiresAndItsNameIsFrozen() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let seen = ["op1": t0, "tx6": t0.addingTimeInterval(-5)]
+        XCTAssertEqual(PluginPresence.active(lastSeen: seen, now: t0.addingTimeInterval(2.9)), ["op1"])
+        XCTAssertEqual(PluginPresence.active(lastSeen: seen, now: t0.addingTimeInterval(3)), [])
+        XCTAssertEqual(PluginPresence.name(device: "op1"), "com.andrewralon.op1-lfo-hero.plugin-sending.op1")
+        // Every device the plug-in can drive is one the app listens for.
+        XCTAssertEqual(Set(LfoParamTable.devices.map(\.id)), Set(DeviceRegistry.all.map(\.id)))
+    }
 }

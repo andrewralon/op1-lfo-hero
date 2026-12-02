@@ -94,6 +94,13 @@ final class AppState: ObservableObject {
 
     private var cancellables = Set<AnyCancellable>()
 
+    /// Devices (profile ids) a plug-in instance is sending to right now, on this Mac or iPad. The
+    /// status bar warns when it is the device the app is connected to. See `PluginPresence`.
+    @Published private(set) var pluginSendingDevices: Set<String> = []
+    private let pluginPresence = PluginPresenceMonitor(deviceIds: DeviceRegistry.all.map(\.id))
+    /// Whether a plug-in is driving the device the app is connected to.
+    var pluginSharesDevice: Bool { isConnected && pluginSendingDevices.contains(profile.id) }
+
     // MARK: - Persisted settings
 
     /// Everything that is remembered about one device. Each profile gets its own bucket:
@@ -536,6 +543,7 @@ final class AppState: ObservableObject {
 
     init() {
         controller = Controller(router: router)
+        pluginPresence.onChange = { [weak self] ids in self?.pluginSendingDevices = ids }
         automation.controller = controller
         // Play (pressed here, or sent by the device) restarts every active LFO from the start of
         // its cycle, so the modulation lines up with the music from the downbeat.

@@ -328,6 +328,14 @@ struct StatusBarView: View {
                 }
             }
             .buttonStyle(.plain)
+            // Two senders on one device fight over the same CCs (and maybe the clock).
+            if app.pluginSharesDevice {
+                Text("· the plug-in is also sending to the \(app.profile.displayName)")
+                    .font(.system(size: m.statusBarFont, weight: .medium, design: .monospaced))
+                    .foregroundColor(C.yellow)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("pluginSharesDeviceWarning")
+            }
             Spacer()
             Button {
                 if app.isClockMaster { app.disableClock() } else { app.enableClock() }
@@ -819,9 +827,10 @@ struct HelpView: View {
         (HelpCopy.title(.waveform), Text("while you set one up (a selected chip, preview on, or after you \(GestureWord.touch) any of the lfo controls, until you \(GestureWord.touch) anywhere else), shows only that lfo. otherwise shows every running lfo overlaid, colored per track, and leaves out paused ones. with none running, it shows the current settings as a preview.")),
         (HelpCopy.title(.startButtons), Text("start the lfo looping (repeat), run it once (one-shot), or delete all lfos.")),
         (HelpCopy.title(.chipArea), Text("lfos are shown as chips with abbreviated names. example: 'track/master·parameter·wave·speed·center±depth·repeat/loop'.\n· \(Text("\(GestureWord.tap)").bold()) — toggle the lfo on/off\n· \(Text("\(GestureWord.longPress)").bold()) — edit the controls for selected chip and hear changes live, then \(GestureWord.longPress) again to save changes.\n· \(Text("\(GestureWord.tap) anywhere else").bold()) — cancel the current edit.\n· \(Text("×").bold()) — stop and delete the lfo.")),
-        (HelpCopy.title(.statusBar), Text(app.profile.caps.canBeClockMaster
+        (HelpCopy.title(.statusBar), Text((app.profile.caps.canBeClockMaster
             ? "· left side: midi device — \(GestureWord.tap) it to connect to a usb or ble device\n· right side: tempo source — \(GestureWord.tap) it to switch the tempo source (same as \(GestureWord.tapping) the metronome icon)"
-            : "· left side: midi device — \(GestureWord.tap) it to connect to a usb or ble device\n· right side: tempo source — always set to 'app' on the \(dev)."))
+            : "· left side: midi device — \(GestureWord.tap) it to connect to a usb or ble device\n· right side: tempo source — always set to 'app' on the \(dev).")
+            + "\n· a yellow \"the plug-in is also sending\" means the op1 lfo hero plug-in, playing in a host such as logic pro, drives the same device as the app. both send to it at once: stop the lfos in one of them."))
         ]
     }
 

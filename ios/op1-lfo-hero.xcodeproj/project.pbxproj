@@ -13,6 +13,7 @@
 		17704C8EC2C1196AAA9A3E90 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7BD2FDE4BC80060AA2D /* Models.swift */; };
 		184878326AA0292747047A7B /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100202FF0000000000020 /* KeychainStore.swift */; };
 		1A024F1693FDAC5E829CE5EE /* WaveformView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C62FDE4BC80060AA2D /* WaveformView.swift */; };
+		1AF2E62C1FED110DEF834C87 /* PluginPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FDD8D5481FF99BA17E15FA9 /* PluginPresence.swift */; };
 		2708CB4AAA4240CF5CD91D15 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FF5216364C315995A258497E /* Foundation.framework */; };
 		28FB7BA1441E876A0D50AE73 /* LfoKernelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 063CEC5E067BB6AB2F0F800F /* LfoKernelTests.swift */; };
 		34BC83BC260AAA44EB2EC9A4 /* Platform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92137DC1A334FD88FF9356B1 /* Platform.swift */; };
@@ -20,6 +21,8 @@
 		351886757C2B7BBF5C855400 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B6A10A0405D7448AB3824256 /* Assets.xcassets */; };
 		358617CBCB332AB93D768F96 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C22FDE4BC80060AA2D /* Theme.swift */; };
 		3A1A735E205817CF5BAA79D1 /* LfoChipText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37FB6FCB56A74E09123C5E4E /* LfoChipText.swift */; };
+		3B415111B5B52FF21CEA187B /* PluginPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FDD8D5481FF99BA17E15FA9 /* PluginPresence.swift */; };
+		3F728CD191D09FD1E93340DF /* PluginPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FDD8D5481FF99BA17E15FA9 /* PluginPresence.swift */; };
 		472A6F9422A4BAC6DE8596C1 /* TrackStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7C32FDE4BC80060AA2D /* TrackStripView.swift */; };
 		4795F3EA185146A3B08825F25A220B31 /* AppPreviewUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3009F425A432421994D6531CF8F18855 /* AppPreviewUITests.swift */; };
 		4B19F8ABDABB5B050A23C6DA /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7B82FDE4BC80060AA2D /* AppState.swift */; };
@@ -52,6 +55,7 @@
 		9E608FEA8D0D7416E8D2243F /* DeviceProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100102FF0000000000010 /* DeviceProfile.swift */; };
 		A02FF0C02F912AA8F8D1F839 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7BD2FDE4BC80060AA2D /* Models.swift */; };
 		A063E87F7396B001E499C7AB /* AudioUnitViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4340FE45C6E444F836B11B0 /* AudioUnitViewController.swift */; };
+		A7C2F04CAD846F97FA5D30E3 /* PluginPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FDD8D5481FF99BA17E15FA9 /* PluginPresence.swift */; };
 		A92876ADFFC4F9C48DFA14AE /* SharedAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A58B33D3B40234A4CC713670 /* SharedAssets.xcassets */; };
 		AF2BFFF4FC3CF14BF558CC74 /* MidiRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F303F7E22FDE4BC80060AA2D /* MidiRouter.swift */; };
 		B5B69A27C60966F4CD7C9469 /* DeviceProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3D100122FF0000000000012 /* DeviceProfiles.swift */; };
@@ -182,6 +186,7 @@
 		35082A8CD1BEF4B2260B20C6 /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
 		37FB6FCB56A74E09123C5E4E /* LfoChipText.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LfoChipText.swift; sourceTree = "<group>"; };
 		5CA838555BB7154C5B41E105 /* OP1LFOHeroAU-macOS.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = "OP1LFOHeroAU-macOS.entitlements"; sourceTree = "<group>"; };
+		6FDD8D5481FF99BA17E15FA9 /* PluginPresence.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PluginPresence.swift; sourceTree = "<group>"; };
 		707DD3EEEEE6FB9071C48A30 /* OP1LFOHeroMacAU.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OP1LFOHeroMacAU.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		70E90587108E18C00AFEA955 /* OP1LFOHeroAU.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OP1LFOHeroAU.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		8A3EE59E073323A4290B542D /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -396,6 +401,7 @@
 				F3D100202FF0000000000020 /* KeychainStore.swift */,
 				ABC80E7E6D3E62D1A18375A1 /* LfoKernel.swift */,
 				0A5390D540617521A26355D2 /* LfoParamNames.swift */,
+				6FDD8D5481FF99BA17E15FA9 /* PluginPresence.swift */,
 			);
 			path = Engine;
 			sourceTree = "<group>";
@@ -672,6 +678,7 @@
 				1A024F1693FDAC5E829CE5EE /* WaveformView.swift in Sources */,
 				FA8DEA25FCE13277D51BF73A /* LfoChipText.swift in Sources */,
 				D98358E230D6578FD62D741A /* LfoPanelView.swift in Sources */,
+				3B415111B5B52FF21CEA187B /* PluginPresence.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -709,6 +716,7 @@
 				184878326AA0292747047A7B /* KeychainStore.swift in Sources */,
 				34BC83BC260AAA44EB2EC9A4 /* Platform.swift in Sources */,
 				6F64CC75E5C3968855A516DC /* AppRootView.swift in Sources */,
+				1AF2E62C1FED110DEF834C87 /* PluginPresence.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -740,6 +748,7 @@
 				CEED9649AD36414120460EB7 /* WaveformView.swift in Sources */,
 				8593E8B06B9C1D66E158855B /* LfoChipText.swift in Sources */,
 				F5CDCF862B31DFD3E6D04E89 /* LfoPanelView.swift in Sources */,
+				3F728CD191D09FD1E93340DF /* PluginPresence.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -775,6 +784,7 @@
 				3A1A735E205817CF5BAA79D1 /* LfoChipText.swift in Sources */,
 				BC1A4921B00A8DD112A085DA /* Platform.swift in Sources */,
 				6B3D66CD327B83A3503E6763 /* AppRootView.swift in Sources */,
+				A7C2F04CAD846F97FA5D30E3 /* PluginPresence.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -45,6 +45,9 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         return preset
     }
     private var _currentPreset: AUAudioUnitPreset?
+    /// Tells the app (if it runs beside the host) that this plug-in is sending, so it can warn
+    /// about two senders on one device. Main thread only; see `PluginPresence`.
+    private var presenceTimer: Timer?
 
     public override init(componentDescription: AudioComponentDescription,
                          options: AudioComponentInstantiationOptions = []) throws {
@@ -62,6 +65,8 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
     }
 
     deinit {
+        // A timer is invalidated on the thread it runs on; deinit may come from anywhere.
+        if let t = presenceTimer { DispatchQueue.main.async { t.invalidate() } }
         host.silence?.deallocate()
         core.deinitialize(count: 1)
         core.deallocate()
@@ -90,6 +95,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         host.silence = .allocate(capacity: frames * channels)
         host.silence!.initialize(repeating: 0, count: frames * channels)
         host.silenceFrames = frames
+        startPresence()
     }
 
     public override func deallocateRenderResources() {
@@ -97,6 +103,24 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         host.musicalContext = nil
         host.transportState = nil
         host.midiOut = nil
+        presenceTimer?.invalidate()
+        presenceTimer = nil
+    }
+
+    /// Once a second, while the host plays and a slot has sent something, post the device this
+    /// instance drives. Reads the same snapshot the panel draws from, never the render path.
+    private func startPresence() {
+        presenceTimer?.invalidate()
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let snap = self.snapshot()
+            guard snap.running, snap.levels.contains(where: { $0 >= 0 }) else { return }
+            let devices = LfoParamTable.devices
+            let d = min(max(Int(self.value(LfoParamAddress.device)), 0), devices.count - 1)
+            PluginPresence.post(device: devices[d].id)
+        }
+        RunLoop.main.add(t, forMode: .common)
+        presenceTimer = t
     }
 
     public override var internalRenderBlock: AUInternalRenderBlock {

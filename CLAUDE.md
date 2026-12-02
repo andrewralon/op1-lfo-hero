@@ -71,6 +71,9 @@ Changing any of these after a release breaks every saved host project:
   `fullState` and migrate in its setter. (A test project saved before the rate index became
   0-based came back one rate off: that is what this rule prevents.)
 - **Factory preset order.**
+- **The "plug-in is sending" notification name** (`PluginPresence.name`): the app and the plug-in
+  are separate binaries and a user may run any version of each, so the app's warning (two senders
+  on one device) depends on the name never changing.
 - New options go at the **end** of a value list, so saved indices keep their meaning.
 
 - **What a value list means**, too: the clock menu (`LfoClockSettings.Choice`: project / fixed /
