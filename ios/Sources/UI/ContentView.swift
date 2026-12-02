@@ -610,7 +610,7 @@ enum HelpCopy {
         case .trackToggle:
             return "choose which tracks the lfo drives. \(GestureWord.tap) to cycle off → on → inverted."
         case .masterToggle:
-            return "applies the lfo parameter to master, not a track. only avilable for some parameters. \(GestureWord.tap) to cycle off → on → inverted."
+            return "applies the lfo parameter to master, not a track. only available for some parameters. \(GestureWord.tap) to cycle off → on → inverted."
         case .preview:
             return "preview the lfo live while changing settings, so you can hear the effect before creating an lfo."
         case .paramPicker:
