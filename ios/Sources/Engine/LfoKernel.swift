@@ -674,6 +674,8 @@ enum LfoParamAddress {
         static let invert: UInt64   = 7
         static let mode: UInt64     = 8   // LfoSlot.loop / .oneShotOnPlay / .oneShotOnNote
         // 9 is reserved.
+        // Offsets 10 and 11 were the TX-6's and TP-7's param before each device had its own LFOs (state version 5):
+        // no longer published, kept only to read a saved state (`LfoStateMigration`).
         static let paramTX6: UInt64 = 10  // index into the TX-6 profile's `params`
         static let paramTP7: UInt64 = 11  // index into the TP-7 profile's `params`
 
@@ -684,10 +686,38 @@ enum LfoParamAddress {
         }
     }
 
-    static func slot(_ s: Int, _ offset: UInt64) -> UInt64 { slotBase + UInt64(s) * slotStride + offset }
+    /// How many addresses one device's block of slots takes.
+    static let blockSize: UInt64 = UInt64(LfoKernel.capacity) * slotStride
+
+    /// Where device `d`'s block of LFOs starts (LfoParamTable.devices order). **Each device has its own set of
+    /// LFOs**, saved and restored independently. The OP-1's is the original block, so a saved state keeps its
+    /// meaning; the TX-6's and the TP-7's were added with state version 5. A function, not an array: the render
+    /// path uses it.
+    @inline(__always)
+    static func blockBase(_ d: Int) -> UInt64 { d == 1 ? 300 : (d == 2 ? 500 : slotBase) }
+
+    /// A slot's address in device `device`'s block (the OP-1's by default).
+    static func slot(_ s: Int, _ offset: UInt64, device: Int = 0) -> UInt64 {
+        blockBase(device) + UInt64(s) * slotStride + offset
+    }
+
+    /// Which device's block an address is in, and its slot and field; nil for a global or an unused address.
+    @inline(__always)
+    static func locate(_ address: UInt64) -> (device: Int, slot: Int, field: UInt64)? {
+        var d = 0
+        while d < 3 {
+            let base = blockBase(d)
+            if address >= base && address < base + blockSize {
+                let rel = address - base
+                return (d, Int(rel / slotStride), rel % slotStride)
+            }
+            d += 1
+        }
+        return nil
+    }
 
     /// One past the highest address in use; sizes the raw value store.
-    static let count = Int(slotBase + UInt64(LfoKernel.capacity) * slotStride)
+    static let count = Int(500 + blockSize)
 }
 
 // MARK: - Table
@@ -897,12 +927,22 @@ enum LfoParamDefaults {
         case LfoParamAddress.fixedUnit:   return 1
         default: break
         }
-        guard address >= LfoParamAddress.slotBase,
-              address < LfoParamAddress.slotBase + UInt64(LfoKernel.capacity) * LfoParamAddress.slotStride
-        else { return 0 }
-        let rel = address - LfoParamAddress.slotBase
-        let slot = Int(rel / LfoParamAddress.slotStride)
-        let field = rel % LfoParamAddress.slotStride
+        guard let located = LfoParamAddress.locate(address) else { return 0 }
+        let slot = located.slot
+        let field = located.field
+        // The TX-6's and the TP-7's sets start with every LFO off, so plugging one in moves nothing until you ask.
+        if located.device != 0 {
+            switch field {
+            case LfoParamAddress.Slot.on:     return 0
+            case LfoParamAddress.Slot.track:  return 1
+            case LfoParamAddress.Slot.param:  return firstDrivable(located.device)
+            case LfoParamAddress.Slot.wave:   return Float(LfoWave.allCases.firstIndex(of: .sine) ?? 0)
+            case LfoParamAddress.Slot.rate:   return 6
+            case LfoParamAddress.Slot.center: return 49
+            case LfoParamAddress.Slot.depth:  return 20
+            default:                          return 0
+            }
+        }
         let op1 = LfoParamTable.params[0]
         let index = { (id: String) in Float(op1.firstIndex { $0.id == id } ?? 0) }
         // (on, param, center, depth, invert) per slot; the rest share track 1, sine, rate "2". An untouched slot is
@@ -1083,7 +1123,7 @@ struct LfoRenderCore: ~Copyable {
     /// The latest value of a parameter, whichever side set it. A racy read of an aligned Float,
     /// which is atomic on every Apple CPU; at worst it is one buffer old.
     func value(_ address: UInt64) -> Float {
-        Int(address) < LfoParamAddress.count ? mirror[Int(address)] : 0
+        return Int(address) < LfoParamAddress.count ? mirror[Int(address)] : 0
     }
 
     /// What the panel draws: the LFO clock and each slot's last output. Racy reads of aligned
@@ -1253,9 +1293,11 @@ struct LfoRenderCore: ~Copyable {
         if address < LfoParamAddress.slotBase {
             globalsDirty = true
             if address == LfoParamAddress.device { markAllSlotsDirty() }
-        } else {
-            let slot = Int((address - LfoParamAddress.slotBase) / LfoParamAddress.slotStride)
-            if slot < LfoKernel.capacity { dirty[slot] = true }
+        } else if let loc = LfoParamAddress.locate(address), loc.slot < LfoKernel.capacity {
+            // Only the active device's LFOs are built; another device's set waits in `raw` until it is selected
+            // (a device change marks every slot).
+            let active = min(max(index(LfoParamAddress.device), 0), 2)
+            if loc.device == active { dirty[loc.slot] = true }
         }
     }
 
@@ -1290,15 +1332,16 @@ struct LfoRenderCore: ~Copyable {
         kernel.clock.whenStopped = (!hostHasTransport || flag(LfoParamAddress.whenStopped)) ? .freeRun : .silent
 
         let device = index(LfoParamAddress.device)
+        let block = LfoParamAddress.blockBase(min(max(device, 0), 2))   // the active device's own LFOs
         var i = 0
         while i < LfoKernel.capacity {
             if dirty[i] {
                 dirty[i] = false
-                let base = LfoParamAddress.slotBase + UInt64(i) * LfoParamAddress.slotStride
+                let base = block + UInt64(i) * LfoParamAddress.slotStride
                 kernel.setSlot(i, table.slot(
                     device: device,
                     track: index(base + LfoParamAddress.Slot.track),
-                    param: index(base + LfoParamAddress.Slot.param(forDevice: device)),
+                    param: index(base + LfoParamAddress.Slot.param),
                     wave: index(base + LfoParamAddress.Slot.wave),
                     rate: index(base + LfoParamAddress.Slot.rate) + 1,
                     centerDisplay: kRound(Double(raw[Int(base + LfoParamAddress.Slot.center)])),

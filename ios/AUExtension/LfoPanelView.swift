@@ -137,9 +137,9 @@ final class LfoPanelModel: ObservableObject {
     var profile: DeviceProfile { LfoParamTable.devices[device] }
 
     func slot(_ s: Int) -> LfoSlotSummary {
-        let a = { LfoParamAddress.slot(s, $0) }
+        let a = { LfoParamAddress.slot(s, $0, device: self.device) }   // the selected device's own LFOs
         let waves = LfoWave.allCases
-        let param = index(a(F.param(forDevice: device)))
+        let param = index(a(F.param))
         // A master-only parameter drives the master whatever the track says (`LfoOutput.compile`): show that.
         let masterOnly = LfoParamTable.params[device].indices.contains(param) && LfoParamTable.params[device][param].isMasterOnly
         return LfoSlotSummary(
@@ -174,7 +174,9 @@ final class LfoPanelModel: ObservableObject {
         set(address, Float(value), .release)
     }
 
-    func slotAddress(_ field: UInt64) -> UInt64 { LfoParamAddress.slot(selected, field) }
+    func slotAddress(_ field: UInt64) -> UInt64 { LfoParamAddress.slot(selected, field, device: device) }
+    /// A slot's address in the selected device's own LFOs.
+    func address(slot: Int, _ field: UInt64) -> UInt64 { LfoParamAddress.slot(slot, field, device: device) }
 
     /// Whether the slot's parameter exists on track `t` (0 = master): a master-only one only on the master, a
     /// track-only one on no master, the TP-7's inputs on 1-3. As the app's track buttons.
@@ -186,7 +188,7 @@ final class LfoPanelModel: ObservableObject {
     /// Picks a parameter for the selected slot, and moves the slot to a track it exists on if it is not on one.
     func chooseParam(_ index: Int) {
         let before = slot(selected)
-        choose(slotAddress(F.param(forDevice: device)), index)
+        choose(slotAddress(F.param), index)
         let list = LfoParamTable.params[device]
         guard list.indices.contains(index), !list[index].isAvailable(onTrack: before.track) else { return }
         let spec = list[index]
@@ -586,7 +588,7 @@ private struct SlotRow: View {
         HStack(spacing: m.gap) {
             // The dot is the on/off switch, in the track's colour.
             Button {
-                model.choose(LfoParamAddress.slot(index, LfoPanelModel.F.on), s.on ? 0 : 1)
+                model.choose(model.address(slot: index, LfoPanelModel.F.on), s.on ? 0 : 1)
             } label: {
                 Circle()
                     .strokeBorder(trackColor(s.track), lineWidth: 1)

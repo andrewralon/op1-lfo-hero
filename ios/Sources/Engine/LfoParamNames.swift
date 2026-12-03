@@ -100,13 +100,30 @@ enum LfoParamDescriptors {
             menu("lfo\(n)Track", "\(n) track", a(F.track), LfoParamNames.tracks, group: g)
             menu("lfo\(n)Invert", "\(n) invert", a(F.invert), ["off", "on"], group: g)
             menu("lfo\(n)Param", "\(n) op1 param", a(F.param), LfoParamNames.params(device: 0), group: g)
-            menu("lfo\(n)ParamTX6", "\(n) tx6 param", a(F.paramTX6), LfoParamNames.params(device: 1), group: g)
-            menu("lfo\(n)ParamTP7", "\(n) tp7 param", a(F.paramTP7), LfoParamNames.params(device: 2), group: g)
             menu("lfo\(n)Wave", "\(n) wave", a(F.wave), LfoParamNames.waves, group: g)
             menu("lfo\(n)Rate", "\(n) rate", a(F.rate), LfoParamNames.rates, group: g)
             menu("lfo\(n)Mode", "\(n) mode", a(F.mode), LfoParamNames.modes, group: g)
             number("lfo\(n)Center", "\(n) center", a(F.center), 0, 99, .generic, group: g)
             number("lfo\(n)Depth", "\(n) depth", a(F.depth), 0, 99, .generic, group: g)
+        }
+        // The TX-6's and the TP-7's own LFOs (state version 5): the same nine controls per slot, in blocks of their
+        // own, so each device keeps its LFOs. Each `param` menu carries that device's own list.
+        for d in 1..<LfoParamTable.devices.count {
+            let dev = LfoParamTable.devices[d].id
+            for s in 0..<LfoKernel.capacity {
+                let n = s + 1
+                let g = ("\(dev)lfo\(n)", "\(dev) lfo \(n)")
+                let a = { LfoParamAddress.slot(s, $0, device: d) }
+                menu("\(dev)Lfo\(n)On", "\(dev) \(n) on", a(F.on), ["off", "on"], group: g)
+                menu("\(dev)Lfo\(n)Track", "\(dev) \(n) track", a(F.track), LfoParamNames.tracks, group: g)
+                menu("\(dev)Lfo\(n)Invert", "\(dev) \(n) invert", a(F.invert), ["off", "on"], group: g)
+                menu("\(dev)Lfo\(n)Param", "\(dev) \(n) param", a(F.param), LfoParamNames.params(device: d), group: g)
+                menu("\(dev)Lfo\(n)Wave", "\(dev) \(n) wave", a(F.wave), LfoParamNames.waves, group: g)
+                menu("\(dev)Lfo\(n)Rate", "\(dev) \(n) rate", a(F.rate), LfoParamNames.rates, group: g)
+                menu("\(dev)Lfo\(n)Mode", "\(dev) \(n) mode", a(F.mode), LfoParamNames.modes, group: g)
+                number("\(dev)Lfo\(n)Center", "\(dev) \(n) center", a(F.center), 0, 99, .generic, group: g)
+                number("\(dev)Lfo\(n)Depth", "\(dev) \(n) depth", a(F.depth), 0, 99, .generic, group: g)
+            }
         }
         // A group, so it lists after the lfos as the panel's footer does: hosts list loose
         // parameters before groups.
@@ -206,7 +223,8 @@ enum LfoFactoryPresets {
     static func values(_ n: Int) -> [UInt64: Float] {
         let preset = all[max(0, min(all.count - 1, n))]
         var v: [UInt64: Float] = [:]
-        for a in 0..<LfoParamAddress.count { v[UInt64(a)] = LfoParamDefaults.value(UInt64(a)) }
+        // The globals and the OP-1's own LFOs: the presets are the OP-1's and must not touch another device's set.
+        for a in 0..<Int(LfoParamAddress.blockBase(1)) { v[UInt64(a)] = LfoParamDefaults.value(UInt64(a)) }
         v[LfoParamAddress.device] = 0
         let op1 = LfoParamTable.params[0]
         typealias F = LfoParamAddress.Slot
@@ -238,7 +256,7 @@ enum LfoFactoryPresets {
 ///   version 3 the list without the OP-1's tempo; version 4 `LfoParamTable.params`, without
 ///   anything the plug-in cannot drive (tempo, and seven TP-7 transport, record and loop entries).
 enum LfoStateMigration {
-    static let currentVersion = 4
+    static let currentVersion = 5
 
     private static let v1Ratios: [Double] = [1.0 / 2, 2.0 / 3, 3.0 / 4, 1, 4.0 / 3, 3.0 / 2, 2, 0, 1.0 / 4, 4]
 
@@ -289,6 +307,24 @@ enum LfoStateMigration {
                         if device == Int(values[LfoParamAddress.device] ?? 0) {
                             values[LfoParamAddress.slot(slot, LfoParamAddress.Slot.on)] = 0
                         }
+                    }
+                }
+            }
+        }
+        if version < 5 {
+            // Until version 5 every device shared one set of LFOs (the OP-1's block, with a param of its own per
+            // device). Each device's set now starts as that shared set, so a project behaves as it did; from here
+            // on they are separate.
+            typealias F = LfoParamAddress.Slot
+            for slot in 0..<LfoKernel.capacity {
+                for device in 1..<LfoParamTable.devices.count {
+                    for field in [F.on, F.track, F.wave, F.rate, F.center, F.depth, F.invert, F.mode] {
+                        if let v = values[LfoParamAddress.slot(slot, field)] {
+                            values[LfoParamAddress.slot(slot, field, device: device)] = v
+                        }
+                    }
+                    if let p = values[LfoParamAddress.slot(slot, F.param(forDevice: device))] {
+                        values[LfoParamAddress.slot(slot, F.param, device: device)] = p
                     }
                 }
             }
