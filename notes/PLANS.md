@@ -6,7 +6,7 @@ testing records what was *assumed* — not what the code does.
 | plan | status |
 |---|---|
 | op1 lfo hero as an Audio Unit (AUv3 MIDI effect), **release 1.2.0** | 🟡 **in progress**: 1.2.0 ships four things in one App Store record: the iOS app, the iOS plug-in, the Mac app (new: the full app) and the Mac plug-in (✅ passed in Logic 2026-12-01). See the tracker at the top of the plan |
-| op1 lfo hero in Ableton Live (VST3 / Max for Live) | 🟡 **researched 2026-12-02**: the Audio Unit cannot work in Live; a VST3 MIDI-out experiment is next (E1-E5 below) |
+| op1 lfo hero in Ableton Live (VST3 / Max for Live) | 🟡 **experiment run 2026-12-02**: the Audio Unit cannot work in Live; a VST3 instrument's MIDI reaches a hardware port but **loses its channels** (result below); decision pending |
 | OP-1 tape level, master EQ, sustain, pitch bend | 🟢 **built** (2026-10-23) — unit-tested, all four measured on an OP-1 from a Mac; not yet driven from the app on the iPad (`HARDWARE_CHECKLIST.md`) |
 | TX-6 FX I / FX II transport buttons | 🟡 **deferred** — not built; open questions below |
 | Volume digits clipped in landscape | ✅ **shipped** |
@@ -595,7 +595,7 @@ the SwiftUI views. What needs Mac work:
 
 # op1 lfo hero in Ableton Live
 
-> 🟡 **Researched 2026-12-02; experiment not run yet.** Branch for the experiment:
+> 🟡 **Researched and tested 2026-12-02; decision pending.** Branch for the experiment:
 > `feature/ableton-vst3-experiment`, in the worktree `~/Repos/op1-lfo-hero-vst3`. Nothing here
 > changes the shipped Audio Unit or the frozen codes in CLAUDE.md.
 
@@ -638,16 +638,37 @@ with the channels intact?
 
 - [x] E1 🤖 Finding written up (2026-12-02), on `feature/mac-universal-purchase`: it is the only
       line that carries the Audio Unit plan.
-- [ ] E2 🤖 A throwaway JUCE VST3 *instrument*, in `tools/vst3-probe/` on the experiment branch,
-      that sends one CC (value stepping 0-127) on each of channels 1-4 once a second while the
-      transport runs, with no audio. Built with CMake; installed to `~/Library/Audio/Plug-Ins/VST3`.
-- [ ] E3 🙋 In Live: Settings → Plug-Ins → VST3 system folders on, Rescan; load the probe on a
-      MIDI track; second MIDI track "MIDI From" = that track and the probe; monitor In; "MIDI To" =
-      a MIDI monitor app's port (or the OP-1), then each of Ch. 1-4 and "All Channels".
-- [ ] E4 🙋 Read the monitor. **Pass**: CCs arrive on channels 1-4 as sent (with "All Channels",
-      or per-track). **Fail**: all arrive on one channel.
-- [ ] E5 🤖 Record the result here; on pass, plan a JUCE port of the kernel (the maths is small:
-      `LfoKernel.swift`, `DeviceProfiles.swift` → JSON); on fail, plan the Max for Live device.
+- [x] E2 🤖 A throwaway JUCE VST3 *instrument* in `tools/vst3-probe/` (experiment branch): sends
+      CC `20+ch` = `ch*25 + step` on channels 1-4 once a second, no audio, ignores the transport.
+      Built with CMake (JUCE 8.0.6), installed to `~/Library/Audio/Plug-Ins/VST3`. First build was
+      rejected by Live (`plugin has instrument category, but no valid event input bus`, found in
+      Live's `Log.txt`): a VST3 instrument needs a MIDI input bus even if it ignores it.
+- [x] E3 🙋 Done in Live 12.2.7: probe on track 1; track 2 "MIDI From" = track 1 **and the plug-in
+      in the lower chooser (not "Post FX")**, monitor In, "MIDI To" = IAC Driver Bus 1 (its output
+      "Track" switch on, under Settings → Link, Tempo & MIDI). Read with
+      `tools/midi/anymidi "IAC Driver" 10`.
+- [x] E4 🙋 **Result: FAIL for per-channel CCs.** The probe's MIDI does leave Live and reach a
+      hardware port (four CCs a second, none lost), but the channel is whatever the "MIDI To"
+      channel chooser says, never the one the plug-in sent:
+
+      | "MIDI To" lower chooser | CC 21-24 sent on ch 1-4 arrived on |
+      |---|---|
+      | Ch. 1 | ch 1 (all four) |
+      | MPE | ch 1 (all four) |
+      | Ch. 2 | ch 2 (all four) |
+
+      The menu has Ch. 1-16 and MPE only: no "All Channels", no pass-through. This is Ableton's
+      note ("Live merges all MIDI channels to one channel when being routed internally from track
+      to track") plus a chooser that rewrites the channel.
+- [ ] E5 🙋 Decide. What the result leaves:
+      - **One VST3 instance per OP-1 track, each with its own receiver track** (Ch. 1-4 fixed in
+        that track's "MIDI To"): works in principle, untested beyond this probe. Eight tracks to
+        set up for four OP-1 tracks, and the master needs a fifth pair. A heavy setup to ask of
+        users.
+      - **Max for Live MIDI device**: sits in the MIDI effect slot and writes to the track's
+        output, so the channel is the device's to set; not tested, full rewrite.
+      - **Mac app as clock slave**: no plug-in, nothing to build.
+      The probe itself should be deleted once this is decided.
 
 Delete `tools/vst3-probe/` after E5 unless the port goes ahead. The probe is not a product and
 must never be shipped.

@@ -4,7 +4,7 @@
 // port with the channels intact? (Ableton: "Live merges all MIDI channels to one channel when
 // being routed internally from track to track".)
 //
-// Once a second it sends, on channels 1-4, controller 20+ch with value ch*30 + step (step counts
+// Once a second it sends, on channels 1-4, controller 20+ch with value ch*25 + step (step counts
 // 0-9). Each channel has its own CC number *and* its own value band, so a monitor shows at a
 // glance whether channels survived (channel stays 1-4) or collapsed (all one channel).
 // It makes no sound and ignores the transport on purpose: the first test is routing, not sync.
@@ -41,7 +41,7 @@ public:
             if (samplesToNext == 0)
             {
                 for (int ch = 1; ch <= 4; ++ch)
-                    midi.addEvent(juce::MidiMessage::controllerEvent(ch, 20 + ch, ch * 30 + step), pos);
+                    midi.addEvent(juce::MidiMessage::controllerEvent(ch, 20 + ch, ch * 25 + step), pos);
                 step = (step + 1) % 10;
                 samplesToNext = samplesPerStep;
             }
