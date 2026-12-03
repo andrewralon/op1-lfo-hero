@@ -15,14 +15,14 @@ static double beatAt(long long sample) { return sample / SR * TEMPO / 60.0; }
 
 int main() {
     // The published parameters.
-    CHECK(olfh_desc_count() == 96, "descriptor count %d", olfh_desc_count());
+    CHECK(olfh_desc_count() == 224, "descriptor count %d", olfh_desc_count());
     char buf[256];
     olfh_desc_text(0, 0, 0, buf, sizeof buf);  CHECK(!std::strcmp(buf, "device"), "first id %s", buf);
     olfh_desc_text(0, 4, 2, buf, sizeof buf);  CHECK(!std::strcmp(buf, "tp7"), "device string 2 = %s", buf);
     olfh_desc_text(5, 4, 0, buf, sizeof buf);  CHECK(!std::strncmp(buf, "\xC3\x97", 2), "ratio label starts with a multiplication sign: %s", buf);
     CHECK(olfh_desc_address(0) == 0 && olfh_desc_string_count(0) == 3, "device descriptor");
     CHECK(olfh_desc_unit(2) == 1 && olfh_desc_string_count(2) == 0, "fixed bpm is a bpm number");
-    olfh_desc_text(95, 0, 0, buf, sizeof buf); CHECK(!std::strcmp(buf, "onStop"), "last id %s", buf);
+    olfh_desc_text(223, 0, 0, buf, sizeof buf); CHECK(!std::strcmp(buf, "onStop"), "last id %s", buf);
     CHECK(olfh_device_count() == 3 && olfh_device_token_count(0) >= 1, "devices");
     olfh_device_token(0, 0, buf, sizeof buf);  CHECK(!std::strcmp(buf, "op-1"), "op-1 token %s", buf);
 
@@ -66,7 +66,7 @@ int main() {
     CHECK(olfh_state_auto(state.data(), need) == 1, "the device-auto setting round-trips");
     CHECK(olfh_state_auto(s2.data(), need2) == -1, "a state without it reports none (a state from before the setting)");
     { std::vector<double> v2(2 * 512); int m = olfh_state_values(state.data(), need, v2.data(), (int) v2.size()); double dev = -1; for (int i = 0; i < m; ++i) if (v2[i * 2] == 0) dev = v2[i * 2 + 1]; CHECK(dev == 2, "the manual device is what is saved, not the engine's own: %g", dev); }
-    CHECK(np == 96, "state holds the 96 published parameters: %d", np);
+    CHECK(np == 224, "state holds the 224 published parameters: %d", np);
     OlfhHandle h2 = olfh_create();
     for (int i = 0; i < np; ++i) olfh_set(h2, (uint64_t) pairs[i * 2], (float) pairs[i * 2 + 1]);
     CHECK(olfh_get(h2, s0 + 5) == 50 && olfh_get(h2, s0 + 1) == 1, "state restores into a fresh engine");

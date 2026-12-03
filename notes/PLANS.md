@@ -1004,6 +1004,23 @@ hundred lines of C++ plus a few hundred of Swift glue.
       pairing. The engine now drives the master for a master-only parameter whatever the track says, and the
       panel shows and enforces it. Logic got the same device menu ("auto (...)" from a scan of the MIDI
       destinations by the profiles' name tokens) through one shared rule, `LfoDeviceAuto`.
+      **Per-device LFOs (2026-12-03, built and tested; not yet tried in Live or Logic):** the user found that LFO
+      1, 2... carried over when the device changed, and asked for a saved set per device. Each device now has its
+      own block of 8 slots: the OP-1's is the original (addresses 100-259), the TX-6's starts at 300 and the TP-7's at
+      500 (`LfoParamAddress.blockBase`, `slot(_:_:device:)`); the engine builds only the active device's block
+      (`rebuild`, `apply`), and a device change swaps the whole set. The TX-6 and TP-7 sets **start with every LFO
+      off** (the user's call: so plugging a device in moves nothing); the OP-1 keeps its three. Published
+      parameters: 96 -> **224** (the header, the OP-1's lfos, 72 for each of the other two, the stop group).
+      **Migration (state version 5):** a state from before had one shared set; each device's block starts as that
+      set, with that device's own param, so a project behaves as it did and then diverges. Factory presets
+      stay the OP-1's and touch only its block. **A mistake caught by auval:** my first version kept the old
+      per-device `param` addresses (offsets 10 and 11) as aliases of the new ones and published both; `auval`'s
+      "parameters retain value" check failed on exactly those 16, because two published parameters shared one
+      storage cell. The old pair is no longer published (only read from a saved state); the AU is unreleased, so
+      nothing public depends on them. Checks: 402 tests pass on iOS and macOS (new: defaults off, each device keeps
+      its LFOs, the version 4 -> 5 migration, track rules); `auval` passes (224 parameters); the host-level MIDI of the
+      OP-1's run differs from the original build only by three messages at the stop (the new on-stop reset).
+      Also decided in this round: new instances default to **on stop: reset**, untouched LFO centres are **49**.
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.

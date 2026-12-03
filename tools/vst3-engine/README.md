@@ -5,7 +5,7 @@ Steps V0-V2 of `notes/PLANS.md` ("The real plug-in: scope and plan"): the shell 
 The shipping engine (`LfoRenderCore`, from `ios/Sources/Engine/`, not copied) behind a C interface
 (`OlfhCAPI.swift`, `olfh.h`), driven by a VST3 on the Steinberg SDK (MIT, v3.8.1):
 
-- **parameters:** the engine's own published list (`LfoParamDescriptors`, 96 of them, under their
+- **parameters:** the engine's own published list (`LfoParamDescriptors`, 224 of them, under their
   frozen addresses as VST3 parameter ids), grouped into one unit per lfo plus "stop";
 - **presets:** the three factory presets as a program list;
 - **state:** the engine's JSON state (the same content as the Audio Unit's `fullState`);

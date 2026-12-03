@@ -24,6 +24,7 @@ int main(int argc, char** argv)
     @autoreleasepool {
         [NSApplication sharedApplication];
         engine = olfh_create();
+        if (const char* d = getenv("DEVICE")) olfh_set(engine, 0, (float) atoi(d));   // 0 op1, 1 tx6, 2 tp7
         const int w = olfh_panel_width(), h = olfh_panel_height();
         NSWindow* win = [[NSWindow alloc] initWithContentRect:NSMakeRect(-6000, 200, w, h)
                                                     styleMask:NSWindowStyleMaskBorderless
