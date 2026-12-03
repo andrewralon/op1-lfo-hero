@@ -990,7 +990,7 @@ hundred lines of C++ plus a few hundred of Swift glue.
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.
-- [~] V6 🤖/🙋 **Package** (the build and the signed disk image work; notarization and the docs page are open): arm64 + x86_64, Developer ID signing and notarization (the Apple
+- [~] V6 🤖/🙋 **Package** (signed, **notarized and stapled** 2026-12-03; the docs page is drafted; release steps and the decision in V7 are open): arm64 + x86_64, Developer ID signing and notarization (the Apple
       Developer membership you have covers it), installer or DMG, install to
       `/Library/Audio/Plug-Ins/VST3`, uninstall, a "Live setup" page in the docs. **Not
       distributable through the Mac App Store** (it cannot install into the plug-in folders), so
@@ -1007,6 +1007,17 @@ hundred lines of C++ plus a few hundred of Swift glue.
       a notarytool profile or the App Store Connect key variables fastlane already uses. **Open:** the "Live
       setup" page for the docs; an uninstall note; whether the image should install to the user or the system
       folder (it offers the system folder, which asks for a password; the user folder needs none).
+      **Notarization (2026-12-03):** `package.sh`, run with the App Store Connect key fastlane uses (loaded from
+      `ios/fastlane/.env`, never printed), built the release in its own folder (`build/cmake-dist`, dev link off,
+      so a running Live's copy is untouched), validated it (47/47), signed it, and submitted the disk image:
+      **status Accepted** (submission id c09f0349-248b-45dd-bd6e-a5fd6b3e2c22), stapled, and `spctl` says
+      "Notarized Developer ID". So **a Swift library inside a C++ VST3 does pass Apple's notary service**, the
+      last unproven part of V0's pass criterion. The image is 1.0 MB: `build/dist/op1-lfo-hero-1.2.0-vst3.dmg`
+      (not committed; rebuilt by the script). It holds the signed bundle, a shortcut to the system VST3 folder and
+      a read-me. A side note: sourcing the `.env` printed `unmatched "` at line 21 (harmless here).
+      **The probe is gone from the branch** (`tools/vst3-probe/`, the JUCE experiment). Its installed copy
+      (`op1 lfo hero VST3 probe.vst3` in the user's plug-in folder) stays until the user removes tracks 1 and 2,
+      which reference it, from the Live set.
 - [ ] V7 🙋 **Decide how it is released:** free or paid, where it is sold (merchant-of-record
       options were researched in this thread), the name, and support.
 
