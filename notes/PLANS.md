@@ -909,12 +909,17 @@ hundred lines of C++ plus a few hundred of Swift glue.
       **V3 in Live (OP-1 over USB-C, unplugged for 11 s while playing):** the log says "device 0 port lost"
       at 14:52:50 and "port found" at 14:53:01, the plug-in was not reloaded, and the presence posts
       stopped for exactly that stretch and resumed the second the port came back. **Not verified:** that
-      the OP-1's monitor resumed (not reported). **Found and fixed on the way:** the first version posted
-      presence only when a message had gone out in the last second, but the engine sends a CC only when
-      its value changes, so a slow LFO left gaps of several seconds in the posts and the app's warning
-      (which expires after 3 s) would have flickered. It now follows the Audio Unit's rule: post for
-      the current device while the host is playing and something has been sent, or while something went
-      out in the last 3 s. That fix is built and validator-clean but **not yet seen in Live**.
+      the OP-1's monitor resumed (not reported). **Correction to what I first concluded:** the other
+      gaps in the posts (3-4 s long, outside the unplugged stretch) were **not** the engine sending only on
+      a change of value, as I wrote first. The Live set had a **stepped "Device On" automation lane**
+      on the track (off, on, off, on over the 5-bar loop), and a switched-off device is not processed,
+      so it posts nothing: that explains them, and also why the test needs that lane cleared. The change
+      I made on that wrong reading stays, because it makes the VST3 follow the Audio Unit's presence rule
+      (post for the current device while the host is playing and something has been sent, or while
+      something went out in the last 3 s), but the "slow LFO makes the warning flicker" problem was
+      **never demonstrated**. Built and validator-clean, **not yet seen in Live**. The port-lost and
+      port-found log lines come from the router's own timer, so the automation did not touch them.
+      **For every Live test of this plug-in: clear or deactivate automation on the track first.**
 - [ ] V4 🤖 **Panel:** decouple `LfoPanelSource` from the AU type, host the SwiftUI panel in an
       `IPlugView` (`NSView`, resizing, Live's window rules), add the port picker, and a status
       line for Live: stopped, no port found, and "turn off this port's *Track* output in Live's
