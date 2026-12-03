@@ -922,7 +922,7 @@ hundred lines of C++ plus a few hundred of Swift glue.
       **never demonstrated**. Built and validator-clean, **not yet seen in Live**. The port-lost and
       port-found log lines come from the router's own timer, so the automation did not touch them.
       **For every Live test of this plug-in: clear or deactivate automation on the track first.**
-- [~] V4 🤖 **Panel** (full shipping panel built and rendering 2026-12-03; **not yet tried in Live**; the port picker is not built): decouple `LfoPanelSource` from the AU type, host the SwiftUI panel in an
+- [x] V4 🤖 **Panel** (done 2026-12-03, tried in Live; the port picker is not built, see below): decouple `LfoPanelSource` from the AU type, host the SwiftUI panel in an
       `IPlugView` (`NSView`, resizing, Live's window rules), add the port picker, and a status
       line for Live: stopped, no port found, and "turn off this port's *Track* output in Live's
       MIDI settings" (the conflict found in E7; the plug-in cannot see that switch).
@@ -953,6 +953,12 @@ hundred lines of C++ plus a few hundred of Swift glue.
       like how Live shows them** (enumerated parameters as a slider with a triangle and the value as
       text), accepted for now. What is ours to improve: the parameter names, their order, and a short
       title for narrow displays (`shortTitle`); not how Live draws a menu.
+      **V4 in Live, user checks (all pass):** with the panel open the waveform and the bpm readout move on
+      play; a change in the panel (center, track) reaches the OP-1's monitor; typing a value (double-click
+      a number, Return) takes; a configured parameter ("1 on") appears in the automation Control chooser
+      and automates. The **port picker was not built**: the automatic match by device name has worked on
+      the OP-1; build it if a second device of one kind, a Bluetooth port name, or a request makes it
+      worth it (a VST3-only bar around the shared panel would do it without touching the Audio Unit's).
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.
