@@ -24,10 +24,14 @@ protocol LfoPanelSource: AnyObject {
     /// An extra menu in the footer, after "on stop", for something that exists only in one host: the
     /// VST3's MIDI port (an Audio Unit's MIDI is routed by its host, so it has none). nil = no menu.
     var footerMenu: LfoPanelMenu? { get }
+    /// Replaces the header's device menu, for a host that can tell which device is connected (the VST3 opens
+    /// the MIDI port itself, so it can offer "auto"). nil = the plain menu of the three devices.
+    var deviceMenu: LfoPanelMenu? { get }
 }
 
 extension LfoPanelSource {
     var footerMenu: LfoPanelMenu? { nil }
+    var deviceMenu: LfoPanelMenu? { nil }
 }
 
 /// The footer's extra menu (see `LfoPanelSource.footerMenu`): drawn like the panel's own menus.
@@ -65,6 +69,8 @@ final class LfoPanelModel: ObservableObject {
     @Published var selected = 0
     /// The source's extra footer menu, polled with the values and published only when it changes.
     @Published private(set) var footerMenu: LfoPanelMenu?
+    /// The same for the header's device menu (see `LfoPanelSource.deviceMenu`).
+    @Published private(set) var deviceMenu: LfoPanelMenu?
     /// Redraws the live parts (waveform, tempo, status) 30 times a second.
     let ticker = PanelTicker()
     private var timer: Timer?
@@ -101,6 +107,8 @@ final class LfoPanelModel: ObservableObject {
         if next != values { values = next }
         let menu = source.footerMenu
         if menu != footerMenu { footerMenu = menu }
+        let device = source.deviceMenu
+        if device != deviceMenu { deviceMenu = device }
     }
 
     // MARK: Reading
@@ -315,8 +323,12 @@ private struct PanelHeader: View {
         ZStack {
             HStack {
                 Labeled("device") {
-                    MenuField(options: LfoParamNames.devices, selection: model.index(LfoParamAddress.device)) {
-                        model.choose(LfoParamAddress.device, $0)
+                    if let menu = model.deviceMenu {
+                        MenuField(options: menu.options, selection: menu.selection, width: menu.width) { menu.choose($0) }
+                    } else {
+                        MenuField(options: LfoParamNames.devices, selection: model.index(LfoParamAddress.device)) {
+                            model.choose(LfoParamAddress.device, $0)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
