@@ -20,11 +20,13 @@ if [ ! -d build/vst3sdk ]; then
         https://github.com/steinbergmedia/vst3sdk.git build/vst3sdk
 fi
 ./build.sh
-cmake -S . -B build/cmake -G Xcode > /dev/null
-cmake --build build/cmake --config Release --target Op1LfoHero > "$OUT.log" 2>&1 || { tail -30 "$OUT.log"; exit 1; }
+# Its own build folder, and no link into the plug-in folder: a running host's copy is left alone.
+BUILD=build/cmake-dist
+cmake -S . -B $BUILD -G Xcode -DSMTG_CREATE_PLUGIN_LINK=OFF > /dev/null
+cmake --build $BUILD --config Release --target Op1LfoHero > "$OUT.log" 2>&1 || { tail -30 "$OUT.log"; exit 1; }
 
-BUNDLE="build/cmake/VST3/Release/op1 lfo hero.vst3"
-build/cmake/bin/Release/validator "$BUNDLE" | tail -3
+BUNDLE="$BUILD/VST3/Release/op1 lfo hero.vst3"
+$BUILD/bin/Release/validator "$BUNDLE" | tail -3
 
 rm -rf "$OUT" && mkdir -p "$OUT/stage"
 ditto "$BUNDLE" "$OUT/stage/op1 lfo hero.vst3"

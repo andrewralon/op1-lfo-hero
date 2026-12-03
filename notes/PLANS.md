@@ -979,6 +979,14 @@ hundred lines of C++ plus a few hundred of Swift glue.
       <port>" text, which repeated the menu, now says something only when there is a problem ("no op-1
       port found"). Rendered host-less (`panel_smoke`, with `STOPPED`, `PORT`, `DETAIL`) for a long name, the
       stopped state and the no-port case; **not yet tried in Live**.
+      **Port picker in Live, user checks (2026-12-03, all pass):** the footer reads as intended ("midi port"
+      beside "when stopped" and "on stop", "stopped" at the right); choosing IAC Driver Bus 1 moves the output
+      there (checked from the Mac: CC 46 and 48 on channel 1 at about 20 messages a second each, and the
+      clip's notes passing through, on the IAC bus, with the OP-1's monitor quiet); "auto" and the OP-1
+      both reach the OP-1; the choice survives saving and reopening the set. With the OP-1 off or unplugged
+      the footer said "stopped · no op-1 port found" and the menu did not list it (correct). Live's log no
+      longer has the `setProcessing` or program-change-mapping warnings, and says "Found 16 program change
+      parameters for plugin op1 lfo hero".
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.

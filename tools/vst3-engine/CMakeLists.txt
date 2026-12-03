@@ -8,7 +8,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF)
 set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES ON)   # the validator
 set(SMTG_ENABLE_VSTGUI_SUPPORT OFF)
-set(SMTG_CREATE_PLUGIN_LINK ON)             # links the bundle into ~/Library/Audio/Plug-Ins/VST3
+if(NOT DEFINED SMTG_CREATE_PLUGIN_LINK)
+    set(SMTG_CREATE_PLUGIN_LINK ON)         # a dev build links the bundle into ~/Library/Audio/Plug-Ins/VST3 (package.sh turns it off)
+endif()
 add_subdirectory(build/vst3sdk vst3sdk)
 
 smtg_add_vst3plugin(Op1LfoHero PACKAGE_NAME "op1 lfo hero" SOURCES_LIST Source/OlfhPlugin.cpp)
