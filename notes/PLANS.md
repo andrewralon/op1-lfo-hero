@@ -676,6 +676,21 @@ with the channels intact?
       port: leave the device's "Track" output switch **off** in Live's MIDI Ports, or Live and the
       plug-in both write to it); the plug-in must find the right port itself (a port picker in the
       panel); and the probe ignores the transport, so the LFO clock from the host is untested.
+- [x] E7 🙋 **Result: PASS on the real OP-1 Field over USB-C.** The probe's direct path now targets
+      the "OP-1" CoreMIDI destination and sends CC 10 (pan) once a second, one value per channel.
+      The OP-1's own MIDI monitor showed:
+
+      ```
+      CONTROL 01 10 0
+      CONTROL 02 10 42
+      CONTROL 03 10 84
+      CONTROL 04 10 127
+      ```
+
+      All four channels arrived intact, each with its own value, from one VST3 instance with no
+      receiver tracks, with Live's own "Track" output for the OP-1 port off. (The knob positions
+      on the mixer screen were not reported; the monitor line is the proof of delivery.) Timing is
+      still unmeasured, and the TX-6 and TP-7 were not tried.
 - [ ] E5 🙋 Decide. What the results leave:
       - **One VST3 that sends straight to the device's CoreMIDI port (E6):** the leading option now:
         one plug-in, all channels. Needs the timing and the real-device checks listed under E6.
