@@ -942,7 +942,17 @@ hundred lines of C++ plus a few hundred of Swift glue.
       parameter-change test crashed on a null pointer; fixed. **No decoupling of the panel from AU
       types was needed** (the plan expected one): the library is macOS-only and the AU types exist there.
       Not done: the **port picker** (the device's port is still chosen automatically by name), keyboard
-      behaviour inside Live's window (typed values), window resizing, and everything in Live.
+      behaviour inside Live's window (typed values), window resizing.
+      **In Live 12.2.7 (2026-12-03):** the panel opens from the device title bar's wrench in a floating window
+      ("op1 lfo hero/3-op1 lfo hero") and matches the Logic panel (header, waveform, slot list, editor,
+      footer: "stopped: press play in your host · midi out: op-1"). Live's own device strip stays empty
+      (96 parameters > 64, so no automatic sliders) and **a VST3 cannot draw into it** (only Max for Live
+      can), so there is no way to put a "mini display" there. "Configure" (the hand icon) works: touching a
+      control in the panel adds it to the strip as a slider (it took "1 track", "1 invert", "1 on",
+      "1 op1 param"), which is also what makes it appear in the automation chooser. **The user does not
+      like how Live shows them** (enumerated parameters as a slider with a triangle and the value as
+      text), accepted for now. What is ours to improve: the parameter names, their order, and a short
+      title for narrow displays (`shortTitle`); not how Live draws a menu.
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.
