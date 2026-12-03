@@ -21,6 +21,28 @@ protocol LfoPanelSource: AnyObject {
     func snapshot() -> LfoDisplaySnapshot
     /// The footer: why nothing is moving (if it is not), then the host's tempo and MIDI out.
     var panelStatus: LfoPanelStatus { get }
+    /// An extra menu in the footer, after "on stop", for something that exists only in one host: the
+    /// VST3's MIDI port (an Audio Unit's MIDI is routed by its host, so it has none). nil = no menu.
+    var footerMenu: LfoPanelMenu? { get }
+}
+
+extension LfoPanelSource {
+    var footerMenu: LfoPanelMenu? { nil }
+}
+
+/// The footer's extra menu (see `LfoPanelSource.footerMenu`): drawn like the panel's own menus.
+struct LfoPanelMenu: Equatable {
+    var label: String
+    var options: [String]
+    var selection: Int
+    /// The field's width in characters. A longer option is cut in the field and whole in the menu.
+    var width: Int
+    /// Not compared: the model only redraws when what is shown changes.
+    var choose: (Int) -> Void
+
+    static func == (a: LfoPanelMenu, b: LfoPanelMenu) -> Bool {
+        a.label == b.label && a.options == b.options && a.selection == b.selection && a.width == b.width
+    }
 }
 
 struct LfoPanelStatus {
@@ -41,6 +63,8 @@ final class LfoPanelModel: ObservableObject {
     weak var source: LfoPanelSource? { didSet { refresh() } }
     @Published private(set) var values: [Float]
     @Published var selected = 0
+    /// The source's extra footer menu, polled with the values and published only when it changes.
+    @Published private(set) var footerMenu: LfoPanelMenu?
     /// Redraws the live parts (waveform, tempo, status) 30 times a second.
     let ticker = PanelTicker()
     private var timer: Timer?
@@ -75,6 +99,8 @@ final class LfoPanelModel: ObservableObject {
         var next = values
         for a in next.indices { next[a] = source.value(UInt64(a)) }
         if next != values { values = next }
+        let menu = source.footerMenu
+        if menu != footerMenu { footerMenu = menu }
     }
 
     // MARK: Reading
@@ -681,6 +707,11 @@ private struct PanelFooter: View {
                     model.choose(LfoParamAddress.onStop, $0)
                 }
             }
+            if let menu = model.footerMenu {
+                Labeled(menu.label) {
+                    MenuField(options: menu.options, selection: menu.selection, width: menu.width) { menu.choose($0) }
+                }
+            }
             Spacer(minLength: m.gap)
             Ticked(ticker: model.ticker) {
                 // The alert used to sit on the waveform, where the curves hid it.
@@ -725,8 +756,13 @@ private struct Labeled<Content: View>: View {
 private struct MenuField: View {
     let options: [String]
     let selection: Int
+    /// A fixed width in characters, for a menu whose options are not known up front.
+    var width: Int? = nil
     let onPick: (Int) -> Void
-    private var template: String? { options.max { $0.count < $1.count } }
+    private var template: String? {
+        if let width { return String(repeating: "0", count: width) }
+        return options.max { $0.count < $1.count }
+    }
     @Environment(\.panelMetrics) private var m
 
     var body: some View {
@@ -744,6 +780,9 @@ private struct MenuField: View {
                     if let template { Text(template).lineLimit(1).hidden() }
                     Text(options.indices.contains(selection) ? options[selection] : "—")
                         .lineLimit(1)
+                        // A fixed-width field cuts a long name in the middle, so "…DAW Control" and
+                        // "…MIDI" stay apart.
+                        .truncationMode(width == nil ? .tail : .middle)
                 }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: m.small * 0.7))
