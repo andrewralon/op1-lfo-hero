@@ -173,3 +173,33 @@ where the functionality is:
 > values in the plug-in's window move. The MIDI it generates is meant for a Teenage Engineering
 > OP-1 Field, TX-6 or TP-7 connected by USB, through Logic's External Instrument; the device is
 > not needed to see the plug-in run.
+
+## 9. Ableton Live plug-in (VST3)
+
+Not part of the App Store record: the Mac App Store cannot install into the plug-in folders, so this ships as a
+separate download (a notarized disk image). It carries **the same version number as the apps** (section 2): the
+`project(Op1LfoHero VERSION ...)` line in `tools/vst3-engine/CMakeLists.txt` and the class versions in
+`Source/OlfhPlugin.cpp`. `CLAUDE.md` ("Ableton Live plug-in") has the layout, the frozen items and the traps.
+
+### Once, before the first release
+- [ ] Decide how it is released (`notes/PLANS.md` V7): free or paid, where the image is hosted and sold, the
+      name. **Nothing is announced or linked until this is decided.**
+- [ ] Freeze: the VST3 class ids, `com.andrewralon.op1-lfo-hero.vst3`, the parameter ids and the state format.
+      After the first release a change breaks every saved Live set.
+- [ ] Try the TX-6 and TP-7 in Live (only the OP-1 over USB-C has been tried).
+- [ ] Merge `feature/render-core-neutral-events` (the engine and panel changes the plug-in rests on; the
+      Logic plug-in was re-checked after them) and then the plug-in branch.
+
+### Every release
+- [ ] `cd tools/vst3-engine && ./package.sh` with the App Store Connect key loaded (`set -a; source
+      ../../ios/fastlane/.env; set +a`): it builds, runs Steinberg's validator (expect 47 passed), signs with
+      Developer ID and the hardened runtime, makes the image, notarizes and staples it. The output line
+      must say `source=Notarized Developer ID`.
+- [ ] Open the image on a clean user (or at least not the dev machine's linked copy): install, rescan in Live,
+      add it to a MIDI track, press play, check an OP-1's MIDI monitor, save and reopen a set.
+- [ ] Unlink the dev copy first if testing the real install: `~/Library/Audio/Plug-Ins/VST3/op1 lfo hero.vst3`
+      is a symlink into the build folder on the dev machine, and two copies of one class id confuse Live.
+- [ ] `docs/live.html` says what the release does; link it from `docs/index.html` only now.
+- [ ] Attach the image to the GitHub release; write the version, and what is not tested (TX-6, TP-7), in the notes.
+- [ ] Tag the commit. The retake of the Mac app's screenshots is a separate item: its panel preview now says
+      "stopped" instead of "stopped: press play in your host".

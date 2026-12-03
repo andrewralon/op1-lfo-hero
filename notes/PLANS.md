@@ -987,6 +987,15 @@ hundred lines of C++ plus a few hundred of Swift glue.
       the footer said "stopped · no op-1 port found" and the menu did not list it (correct). Live's log no
       longer has the `setProcessing` or program-change-mapping warnings, and says "Found 16 program change
       parameters for plugin op1 lfo hero".
+      **Logic pass of the shipping changes (2026-12-03, user, all pass):** with the build that has the neutral events,
+      the shared parameter list and the footer hook registered, Logic Pro shows the panel as before, opens an
+      existing project with its saved settings, lists the presets under **Setting → AU Presets** (three, now
+      "pulse flute-peggios" first, then the other two) and the status row says "stopped" (the AU's
+      wording changed to match the Live plug-in's). The status row's "midi out connected" stays: Logic has no port
+      menu, so it is the only place that says whether the host's MIDI out is wired. Also changed in that round:
+      the first factory preset was renamed "screenshot" → "pulse flute-peggios" (contents and position
+      unchanged). 388 tests pass on iOS and macOS, `auval` passes, and `tools/au-host/audiff` against the
+      earlier build differs only in that preset's name. The user keeps this build registered.
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.
