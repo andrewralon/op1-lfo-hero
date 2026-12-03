@@ -472,7 +472,7 @@ replaces `ios/fastlane/screenshots/en-US/` (never a half-updated set). Look at e
 **Mac App Store screenshots:** `ios/fastlane/capture_mac_screenshots.sh` makes the same six shots
 from the Mac app at 2560×1600 (16:10) into `ios/fastlane/screenshots_mac/en-US/`, kept apart from
 the iOS set. The Mac app has no UI tests, so each shot is a launch with flags (`--uitest-demo-lfos`
-starts the two LFOs, `--uitest-open help|settings`); the window is captured by id, so nothing takes
+starts the two LFOs, `--uitest-open help|settings|devices`); the window is captured by id, so nothing takes
 the focus, but the screen must be awake. It overwrites the Mac app's own saved settings, as the iOS
 tests do in the simulator.
 

@@ -37,13 +37,13 @@ purchase: one listing, one purchase), and **iOS and Mac always carry the same ve
 | **iOS / iPadOS build** | the app (shipped, 1.1.1 is live) | the iOS plug-in, embedded in the app: built, **untested on the iPad** (B) |
 | **macOS build** | the Mac app becomes **the full app** (A): today it is only the Logic setup page | the Mac plug-in, embedded in the Mac app: ✅ **done**, passed in Logic 2026-12-01 |
 
-**Next step:** A7 🙋 (your hands-on on the Mac with the OP-1). A1-A6 done; every check that needs hardware is collected in A7.
+**Next step:** B1 🙋 (the Logic Pro for iPad trial). Track A done (A7 hands-on 2026-12-02).
 
 | track | what | status |
 |---|---|---|
 | — | Mac plug-in: panel controls, lfo clock (project / fixed / multiplier), signature, saved-state migration, tempo and undrivable params left out | ✅ PR #7 merged into `feature/auv3-plugin` 2026-12-01; Logic checks 1-9 passed |
 | — | versions synced at 1.2.0 (every target, plug-in integer 66048) | ✅ `23a0f7e`, on `feature/mac-universal-purchase`; goes into `feature/auv3-plugin` with the next PR |
-| A | the full Mac app (phase 8) | 🟡 A1-A4 done: the whole app runs as a native Mac app (menus, sheets, wording), sends MIDI over USB, Logic steps and preview in the Help menu, warns when the plug-in drives the same device; tests run on the Mac; Mac screenshots made; A7 (hands-on) next |
+| A | the full Mac app (phase 8) | ✅ A1-A7 done: the whole app runs as a native Mac app (menus, sheets, wording), MIDI over USB and Bluetooth checked on the OP-1, Logic steps and preview in the Help menu, warns when the plug-in drives the same device; tests run on the Mac; Mac screenshots made |
 | B | the iOS plug-in on the iPad (2.7, 3.1, 3.3, 7.1's iOS help) | ☐ needs a host (B1) |
 | C | release: App Store Connect, screenshots, TestFlight, submit (phase 7, `SHIPPING.md` 8) | 🟡 C1-C3 done (macOS 1.2.0 is on the record, unsubmitted); C4 onwards once A and B are far enough along |
 
@@ -135,11 +135,24 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       - `ios/fastlane/capture_mac_screenshots.sh`: the six shots of the iOS set at 2560×1600 into
         `ios/fastlane/screenshots_mac/en-US/` (main, LFOs, help, settings, TX-6, TP-7), using
         `--uitest-demo-lfos` in place of taps. Looked at: all six right. Uploading is C5.
-- [ ] A7 🙋 Hands-on on the Mac with the OP-1 (and the TX-6 / TP-7 if at hand): connect (USB and
-      Bluetooth, and the device picker), LFOs reaching the device, clock both ways, transport,
-      the A5 warning (Logic playing the plug-in on the OP-1 while the app is connected to it),
-      the tutorial, help and settings, the menus (⌘, and Help). Then a round of fixes, including
-      scroll-wheel support on knobs, faders and value boxes if it is missed.
+- [x] A7 🙋 Hands-on on the Mac with the OP-1, done 2026-12-02 (TX-6 / TP-7 skipped: same code
+      as iOS). Passed: USB and Bluetooth connect, the device picker, LFOs, mixer, clock both ways
+      (app leads in midi sync, OP-1 leads in beat match), the A5 warning with Logic playing the
+      plug-in on the OP-1, the tutorial, help, settings, ⌘, and ⌘?, the Help menu windows.
+      Fixed from it:
+      - Mac sheets (device picker, help, settings) had a grey bar along the bottom with a blue
+        "done": now a title bar of their own, centred title, round ✕ at the top right (Escape
+        closes), the version at its left in help (`sheetTitleBar` in `Platform.swift`; iOS keeps
+        its navigation bar and "done"). `--uitest-open devices` opens the device picker.
+      - "disconnect" (both platforms): white on a red capsule, centred.
+      - Help menu items and windows renamed "logic pro plug-in setup" / "logic pro plug-in
+        preview".
+      - Mac screenshots 03/04 recaptured with the new sheets.
+      Not a bug: play/stop do nothing while the OP-1 is in beat match. The app sends MIDI Start /
+      Continue / Stop, which the OP-1 obeys only in midi sync (HARDWARE_CHECKLIST, 2026-10-16;
+      iOS the same); the arrows are CC 82/83, which work in every mode. The OP-1 has no known
+      play/stop CC. Open question for the user: grey out play/stop in beat match.
+      Scroll wheel on knobs/faders: not missed, left out for now.
 
 ### B. The iOS plug-in on the iPad
 
@@ -164,7 +177,7 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       (a Mac must never get the iPad build: a second copy of the plug-in codes).
 - [ ] C5 🤖 Versions (done: 1.2.0 everywhere), "What's New" for both platforms, the macOS
       description and keywords, `docs/index.html` ("what's new in 1.2.0", the Mac), the support
-      page for the Mac app, the reviewer notes (the button is now "preview the plug-in"; with a
+      page for the Mac app, the reviewer notes (Help → "logic pro plug-in setup" / "logic pro plug-in preview"; with a
       full Mac app, lead with the app).
 - [ ] C6 🤖 Screenshots: iOS as usual (does the plug-in need one?), Mac 16:10: the app, and Logic
       with the plug-in open.

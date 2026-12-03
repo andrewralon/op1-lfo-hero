@@ -80,7 +80,7 @@ final class AppState: ObservableObject {
     /// app's menus (Help, ⌘,) can open them too. `--uitest-open help|settings` opens one at launch.
     @Published var showHelp = AppState.launchSheet == "help"
     @Published var showSettings = AppState.launchSheet == "settings"
-    private static var launchSheet: String? {
+    static var launchSheet: String? {
         let args = CommandLine.arguments
         return args.firstIndex(of: "--uitest-open").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
     }

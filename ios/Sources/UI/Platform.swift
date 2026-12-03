@@ -30,37 +30,94 @@ extension View {
     }
 }
 
-extension View {
-    /// The small centred title of an iOS sheet. Mac sheets have no navigation bar to shrink.
-    func inlineNavigationTitle() -> some View {
+/// The navigation container of a sheet: a `NavigationStack` on iOS (for its title bar). The Mac
+/// draws its own title bar (`sheetTitleBar`), so nothing wraps the content there.
+struct SheetNavigationStack<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
         #if os(iOS)
-        navigationBarTitleDisplayMode(.inline)
+        NavigationStack { content }
         #else
-        self
+        content
         #endif
     }
 }
 
-extension ToolbarItemPlacement {
-    /// The top left of a sheet on iOS. A Mac sheet shows no `.navigation` items (measured), so
-    /// there it goes in the sheet's bottom bar, left of "done". Text only: a button here would
-    /// take Escape.
-    static var sheetLeading: ToolbarItemPlacement {
+extension View {
+    /// A sheet's title bar: the title in the middle, an optional item at the top left (the version
+    /// in help) and the close button at the top right.
+    ///
+    /// iOS: the navigation bar, small centred title, "done". Mac: a bar of its own with a round ✕,
+    /// because a Mac sheet puts toolbar buttons in a grey bar along its bottom and shows no
+    /// top-left items at all (measured). Escape closes it.
+    func sheetTitleBar<Leading: View>(_ title: String,
+                                      @ViewBuilder leading: () -> Leading = { EmptyView() }) -> some View {
+        modifier(SheetTitleBar(title: title, leading: leading()))
+    }
+}
+
+private struct SheetTitleBar<Leading: View>: ViewModifier {
+    let title: String
+    let leading: Leading
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
         #if os(iOS)
-        .topBarLeading
+        content
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if Leading.self != EmptyView.self {
+                    ToolbarItem(placement: .topBarLeading) { leading }.withoutBubble()
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("done") { dismiss() }
+                }
+            }
         #else
-        .cancellationAction
+        content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ZStack {
+                    Text(title)
+                        .font(.headline)
+                        .foregroundColor(C.white)
+                    HStack {
+                        leading
+                        Spacer()
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(C.text)
+                                .frame(width: 26, height: 26)
+                                .background(Circle().fill(C.bg3))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.cancelAction)
+                        .help("close")
+                        .accessibilityLabel("close")
+                        .accessibilityIdentifier("sheetCloseButton")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(C.bg2)
+                .overlay(alignment: .bottom) { Divider() }
+            }
         #endif
     }
+}
 
-    /// Where "done" goes: the top right of a sheet on iOS; the confirming button on the Mac
-    /// (Return presses it).
-    static var sheetDone: ToolbarItemPlacement {
-        #if os(iOS)
-        .topBarTrailing
-        #else
-        .confirmationAction
-        #endif
+extension ToolbarContent {
+    /// iOS 26 draws every toolbar item in a rounded glass bubble, which makes plain text look like
+    /// a button. For information only (the version), drop the bubble where the system allows it.
+    @ToolbarContentBuilder func withoutBubble() -> some ToolbarContent {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
     }
 }
 

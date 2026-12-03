@@ -312,7 +312,7 @@ struct StatusBarView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject private var tour: TourController
     @Environment(\.metrics) private var m
-    @State private var showDevicePicker = false
+    @State private var showDevicePicker = AppState.launchSheet == "devices"
 
     var body: some View {
         HStack(spacing: 6) {
@@ -397,7 +397,6 @@ private extension View {
 
 struct DevicePickerView: View {
     @EnvironmentObject var app: AppState
-    @Environment(\.dismiss) private var dismiss
 
     /// Whether the list row `rowName` is the device the app is connected to right now. Only the
     /// *active* transport counts: if both are connected, the one that carries MIDI is the one
@@ -419,7 +418,7 @@ struct DevicePickerView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetNavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
 
@@ -518,19 +517,13 @@ struct DevicePickerView: View {
                         app.ble.disconnect()
                         app.usb.disconnect()
                     }
-                    .foregroundColor(C.red)
-                    .padding(.horizontal, 16)
+                    .buttonStyle(CapsuleButtonStyle(fill: C.red, label: C.white))
+                    .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                 }
             }
             .background(C.bg)
-            .navigationTitle("midi device")
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .sheetDone) {
-                    Button("done") { dismiss() }
-                }
-            }
+            .sheetTitleBar("midi device")
         }
         .preferredColorScheme(.dark)
         .onAppear {
@@ -664,14 +657,23 @@ private struct SheetScaffold<Content: View>: View {
     var showsVersion = false
     @ViewBuilder var content: Content
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var hSize
     private var isPad: Bool { hSize == .regular }
     @State private var wavePhase: Double = 0
 
+    /// The title bar, with the version at its left in help only (an empty item would still be a
+    /// toolbar item on iOS).
+    @ViewBuilder private func titled(_ v: some View) -> some View {
+        if showsVersion {
+            v.sheetTitleBar(title) { VersionLabel() }
+        } else {
+            v.sheetTitleBar(title)
+        }
+    }
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
+        SheetNavigationStack {
+            titled(ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 12) {
                         Image("AppIconArt")
@@ -702,17 +704,7 @@ private struct SheetScaffold<Content: View>: View {
                         .padding(.bottom, 36)
                 }
             }
-            .background(C.bg)
-            .navigationTitle(title)
-            .inlineNavigationTitle()
-            .toolbar {
-                if showsVersion {
-                    ToolbarItem(placement: .sheetLeading) { VersionLabel() }.withoutBubble()
-                }
-                ToolbarItem(placement: .sheetDone) {
-                    Button("done") { dismiss() }
-                }
-            }
+            .background(C.bg))
             .onAppear {
                 withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) {
                     wavePhase = 1
@@ -850,18 +842,6 @@ struct HelpView: View {
             ForEach(sections, id: \.0) { title, body in
                 SheetItem(title) { body }
             }
-        }
-    }
-}
-
-private extension ToolbarContent {
-    /// iOS 26 draws every toolbar item in a rounded glass bubble, which makes plain text look like
-    /// a button. The version is information only, so drop the bubble where the system allows it.
-    @ToolbarContentBuilder func withoutBubble() -> some ToolbarContent {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            self.sharedBackgroundVisibility(.hidden)
-        } else {
-            self
         }
     }
 }

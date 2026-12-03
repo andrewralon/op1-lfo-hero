@@ -31,13 +31,13 @@ struct OP1LFOHeroMacApp: App {
         }
         .commands { AppCommands(app: appState) }
 
-        Window("op1 lfo hero - logic pro setup", id: "instructions") {
+        Window("op1 lfo hero - logic pro plug-in setup", id: "instructions") {
             InstructionsView()
                 .bringsBackMainWindowAtLaunch()
         }
         .windowResizability(.contentSize)
 
-        Window("op1 lfo hero - plug-in preview", id: "panel") {
+        Window("op1 lfo hero - logic pro plug-in preview", id: "panel") {
             PanelPreviewView()
                 .bringsBackMainWindowAtLaunch()
         }
@@ -60,8 +60,8 @@ private struct AppCommands: Commands {
             Button("op1 lfo hero help") { show { app.showHelp = true } }
                 .keyboardShortcut("?")
             Divider()
-            Button("use it in logic pro…") { openWindow(id: "instructions") }
-            Button("preview the plug-in") { openWindow(id: "panel") }
+            Button("logic pro plug-in setup") { openWindow(id: "instructions") }
+            Button("logic pro plug-in preview") { openWindow(id: "panel") }
         }
     }
 
@@ -148,7 +148,7 @@ private struct InstructionsView: View {
             }
             Divider()
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Button("preview the plug-in") { openWindow(id: "panel") }
+                Button("logic pro plug-in preview") { openWindow(id: "panel") }
                 Text("(does not send any midi)")
                     .font(.caption)
                     .foregroundStyle(.secondary)

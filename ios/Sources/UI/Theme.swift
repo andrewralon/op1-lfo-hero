@@ -75,14 +75,16 @@ struct DarkButton: ButtonStyle {
 /// Light capsule used for the settings / help action buttons ("start tutorial", "reset to
 /// defaults"). One style so the same button looks the same wherever it appears.
 struct CapsuleButtonStyle: ButtonStyle {
-    /// Capsule color. The label stays the dark background color either way.
+    /// Capsule color.
     var fill: Color = C.text
+    /// Label color: the dark background color, except on a fill too dark for it (white on red).
+    var label: Color = C.bg
     @Environment(\.horizontalSizeClass) private var hSize
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: hSize == .regular ? 15 : 13, weight: .semibold))
-            .foregroundColor(C.bg)
+            .foregroundColor(label)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 20)
