@@ -33,6 +33,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 extern "C" {
@@ -331,6 +332,7 @@ public:
         shared = std::make_shared<Engine>();
         engine = shared->h;
         engineId = gNextEngineId++;
+        packed.assign((size_t) olfh_event_capacity() * 4, 0);   // the host's events for one block, allocated here, never on the audio thread
         std::lock_guard<std::mutex> lock(gRegistryMutex);
         gRegistry[engineId] = shared;
     }
@@ -512,6 +514,41 @@ private:
     int64_t sampleCounter = 0;
 };
 
+// MARK: - Panel view
+
+class OlfhController;
+
+/// The window: the shipping SwiftUI panel in an NSView inside the host's. See OlfhPanel.swift.
+class OlfhView : public CPluginView
+{
+public:
+    explicit OlfhView(OlfhController* owner);
+    ~OlfhView() override { destroyPanel(); }
+
+    tresult PLUGIN_API isPlatformTypeSupported(FIDString type) SMTG_OVERRIDE
+    {
+        return std::strcmp(type, kPlatformTypeNSView) == 0 ? kResultTrue : kResultFalse;
+    }
+    tresult PLUGIN_API attached(void* parent, FIDString type) SMTG_OVERRIDE;
+    tresult PLUGIN_API removed() SMTG_OVERRIDE
+    {
+        destroyPanel();
+        return CPluginView::removed();
+    }
+
+private:
+    void destroyPanel()
+    {
+        if (panel == nullptr) return;
+        olfh_panel_detach(panel);
+        olfh_panel_destroy(panel);
+        panel = nullptr;
+    }
+
+    OlfhController* controller;
+    void* panel = nullptr;
+};
+
 // MARK: - Controller
 
 class OlfhController : public EditControllerEx1
@@ -581,6 +618,73 @@ public:
         return kResultOk;
     }
 
+    /// The processor says which engine it runs, so the panel can draw its live state.
+    tresult PLUGIN_API notify(IMessage* message) SMTG_OVERRIDE
+    {
+        if (message != nullptr && std::strcmp(message->getMessageID(), "olfh.engine") == 0)
+        {
+            int64 id = 0;
+            if (message->getAttributes()->getInt("id", id) == kResultOk)
+            {
+                std::lock_guard<std::mutex> lock(gRegistryMutex);
+                auto it = gRegistry.find(id);
+                engine = it == gRegistry.end() ? nullptr : it->second.lock();
+            }
+            return kResultOk;
+        }
+        return EditControllerEx1::notify(message);
+    }
+
+    IPlugView* PLUGIN_API createView(FIDString name) SMTG_OVERRIDE
+    {
+        return std::strcmp(name, ViewType::kEditor) == 0 ? new OlfhView(this) : nullptr;
+    }
+
+    /// What the panel asks for, and what it does (all on the main thread). An edit goes to the host as
+    /// begin / perform / end edit, so Live can configure the parameter, record it and automate it; the
+    /// host passes it on to the processor.
+    float panelValue(uint64_t address)
+    {
+        const Desc* d = find((ParamID) address);
+        return d == nullptr ? 0.f : (float) toPlain(*d, getParamNormalized((ParamID) address));
+    }
+
+    void panelSet(uint64_t address, float plain, int32_t event)
+    {
+        const Desc* d = find((ParamID) address);
+        if (d == nullptr) return;
+        const ParamID id = (ParamID) address;
+        const ParamValue norm = toNormalized(*d, plain);
+        EditControllerEx1::setParamNormalized(id, norm);
+        const bool open = editing.count(id) != 0;
+        switch (event)
+        {
+            case 1:   // a gesture begins
+                if (!open) { beginEdit(id); editing.insert(id); }
+                performEdit(id, norm);
+                break;
+            case 2:   // it ends
+                performEdit(id, norm);
+                if (open) { endEdit(id); editing.erase(id); }
+                break;
+            default:  // a single change, or a step inside a gesture
+                if (open) performEdit(id, norm);
+                else { beginEdit(id); performEdit(id, norm); endEdit(id); }
+        }
+    }
+
+    /// The footer's detail line: where the MIDI goes.
+    std::string panelDetail()
+    {
+        const int device = (int) std::lround(panelValue(0));
+        char token[64] = "device";
+        olfh_device_token(device, 0, token, sizeof(token));
+        const bool found = engine != nullptr && (engine->portMask.load() & (1u << device)) != 0;
+        return found ? std::string("midi out: ") + token : std::string("no ") + token + " port found";
+    }
+
+    OlfhHandle engineHandle() const { return engine ? engine->h : nullptr; }
+
     /// The host restores the controller from the processor's saved state.
     tresult PLUGIN_API setComponentState(IBStream* state) SMTG_OVERRIDE
     {
@@ -610,12 +714,43 @@ public:
     static FUnknown* createInstance(void*) { return (IEditController*) new OlfhController(); }
 
 private:
+    std::shared_ptr<Engine> engine;   // set by the processor's message
+    std::unordered_set<ParamID> editing;
+
     void applyPlain(uint64_t address, double plain)
     {
         if (const Desc* d = find((ParamID) address))
             EditControllerEx1::setParamNormalized((ParamID) address, toNormalized(*d, plain));
     }
 };
+
+// The panel's callbacks into the controller.
+static float panelGet(void* ctx, uint64_t address) { return static_cast<OlfhController*>(ctx)->panelValue(address); }
+static void panelSet(void* ctx, uint64_t address, float value, int32_t event) { static_cast<OlfhController*>(ctx)->panelSet(address, value, event); }
+static int32_t panelDetail(void* ctx, char* buf, int32_t cap)
+{
+    const std::string text = static_cast<OlfhController*>(ctx)->panelDetail();
+    const int32_t n = (int32_t) std::min<size_t>(text.size(), (size_t) cap - 1);
+    std::memcpy(buf, text.data(), (size_t) n);
+    buf[n] = 0;
+    return n;
+}
+
+static ViewRect panelRect() { return ViewRect(0, 0, olfh_panel_width(), olfh_panel_height()); }
+
+OlfhView::OlfhView(OlfhController* owner) : CPluginView(nullptr), controller(owner)
+{
+    const ViewRect r = panelRect();
+    setRect(r);
+}
+
+tresult PLUGIN_API OlfhView::attached(void* parent, FIDString type)
+{
+    destroyPanel();
+    panel = olfh_panel_create(controller->engineHandle(), controller, panelGet, panelSet, panelDetail);
+    olfh_panel_attach(panel, parent);
+    return CPluginView::attached(parent, type);
+}
 
 // Called by the SDK's module entry points when the host loads and unloads the bundle.
 bool InitModule() { return true; }

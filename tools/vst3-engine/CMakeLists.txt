@@ -16,7 +16,7 @@ target_sources(OlfhV0 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/build/vst3sdk/public.s
 target_include_directories(OlfhV0 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(OlfhV0 PRIVATE sdk
     ${CMAKE_CURRENT_SOURCE_DIR}/build/libolfh.a
-    "-framework CoreMIDI" "-framework CoreFoundation" "-framework Foundation")
+    "-framework CoreMIDI" "-framework CoreFoundation" "-framework Foundation" "-framework AppKit" "-framework SwiftUI")
 # Export only the three entry points the host looks for (not the Swift engine's symbols).
 target_link_options(OlfhV0 PRIVATE -L/usr/lib/swift -Wl,-rpath,/usr/lib/swift
     -Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/build/vst3sdk/public.sdk/source/main/macexport.exp)

@@ -13,7 +13,9 @@ The shipping engine (`LfoRenderCore`, from `ios/Sources/Engine/`, not copied) be
   as engine events (notes pass through to the device, merged with the LFO in time order);
 - **out:** straight to the current device's CoreMIDI port, each message timestamped to its moment.
   The port is the first destination whose name contains one of the device's name fragments (or
-  `$OLFH_PORT`), looked up when the plug-in is activated. No panel yet.
+  `$OLFH_PORT`), looked up again every second (hot-plug), with the app's "plug-in is sending" signal.
+- **panel:** the full shipping SwiftUI panel in an NSView (`OlfhPanel.swift`); its edits reach the host as
+  begin / perform / end edit. `panel_smoke.mm` renders it off-screen without a host.
 
 ```bash
 git clone --depth 1 --branch v3.8.1_build_84 --recurse-submodules --shallow-submodules \

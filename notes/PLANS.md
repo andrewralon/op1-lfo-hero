@@ -922,10 +922,27 @@ hundred lines of C++ plus a few hundred of Swift glue.
       **never demonstrated**. Built and validator-clean, **not yet seen in Live**. The port-lost and
       port-found log lines come from the router's own timer, so the automation did not touch them.
       **For every Live test of this plug-in: clear or deactivate automation on the track first.**
-- [ ] V4 🤖 **Panel:** decouple `LfoPanelSource` from the AU type, host the SwiftUI panel in an
+- [~] V4 🤖 **Panel** (full shipping panel built and rendering 2026-12-03; **not yet tried in Live**; the port picker is not built): decouple `LfoPanelSource` from the AU type, host the SwiftUI panel in an
       `IPlugView` (`NSView`, resizing, Live's window rules), add the port picker, and a status
       line for Live: stopped, no port found, and "turn off this port's *Track* output in Live's
       MIDI settings" (the conflict found in E7; the plug-in cannot see that switch).
+      **V4 result so far** (`tools/vst3-engine/`): the full shipping SwiftUI panel (`LfoPanelView`,
+      `LfoChipText`, `Theme`, `WaveformView`, not copied) is compiled into the library with a small Swift
+      host (`OlfhPanel.swift`) that puts it in an `NSHostingView` the C++ shell adds to the host's window
+      (`IPlugView`, `CPluginView`, NSView only). **Edits:** the panel's `.touch` / `.value` / `.release`
+      become `beginEdit` / `performEdit` / `endEdit` on the controller (and update the controller's own
+      value), which is what lets Live configure, record and automate a parameter; reads come from the
+      controller's parameters. **Live state** (waveform, tempo, per-slot levels, "running") comes from the
+      engine, which the processor now creates in its constructor and shares with the controller through
+      a message (an id into a process-wide registry; each side holds a reference). The footer says
+      "midi out: <device token>" or "no <token> port found" from the router. **Checks:** validator 47/47,
+      host-less C++ harness, and `panel_smoke` (the panel attached to an off-screen window with the
+      engine running at 120 bpm renders correctly: header, three live LFOs, slot list, editor, footer).
+      Found on the way: the events buffer was sized in code I moved, and the validator's
+      parameter-change test crashed on a null pointer; fixed. **No decoupling of the panel from AU
+      types was needed** (the plan expected one): the library is macOS-only and the AU types exist there.
+      Not done: the **port picker** (the device's port is still chosen automatically by name), keyboard
+      behaviour inside Live's window (typed values), window resizing, and everything in Live.
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.
