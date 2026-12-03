@@ -59,9 +59,11 @@ final class LfoParamTableTests: XCTestCase {
                                  LfoParamAddress.fixedBpm, LfoParamAddress.whenStopped, LfoParamAddress.onStop,
                                  LfoParamAddress.fixedBeats, LfoParamAddress.fixedUnit]
         for a in globals { XCTAssertTrue(seen.insert(a).inserted) }
-        for s in 0..<LfoKernel.capacity {
-            for f: UInt64 in 0..<LfoParamAddress.slotStride {
-                XCTAssertTrue(seen.insert(LfoParamAddress.slot(s, f)).inserted)
+        for d in 0..<LfoParamTable.devices.count {
+            for s in 0..<LfoKernel.capacity {
+                for f: UInt64 in 0..<LfoParamAddress.slotStride {
+                    XCTAssertTrue(seen.insert(LfoParamAddress.slot(s, f, device: d)).inserted, "device \(d) slot \(s) field \(f)")
+                }
             }
         }
         XCTAssertEqual(seen.max().map { Int($0) + 1 }, LfoParamAddress.count)
@@ -194,9 +196,12 @@ final class LfoRenderCoreTests: XCTestCase {
         var core = LfoRenderCore()
         core.set(LfoParamAddress.device, 1)   // tx6
         let tx6 = DeviceProfile.tx6
+        typealias F = LfoParamAddress.Slot
         let j = LfoParamTable.params[1].firstIndex { LfoOutput.compile(spec: $0, track: 2, profile: tx6) != .none }!
-        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.paramTX6), Float(j))
-        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.track), 2)
+        // The TX-6's own LFOs (they start off).
+        core.set(LfoParamAddress.slot(0, F.on, device: 1), 1)
+        core.set(LfoParamAddress.slot(0, F.param, device: 1), Float(j))
+        core.set(LfoParamAddress.slot(0, F.track, device: 1), 2)
         core.render(sampleTime: 0, timing: timing(0), events: nil)
         let want = LfoOutput.compile(spec: LfoParamTable.params[1][j], track: 2, profile: tx6)
         guard case .cc(let status, let number, _) = want else { return XCTFail("not a CC: \(want)") }
@@ -396,8 +401,13 @@ final class LfoRenderCoreTests: XCTestCase {
             XCTAssertEqual(LfoFactoryPresets.values(n)[LfoParamAddress.clockMode],
                            Float(LfoClockSettings.Choice.project.rawValue), LfoFactoryPresets.all[n].name)
         }
-        for a in 0..<LfoParamAddress.count {
+        // The globals and the OP-1's own LFOs: a preset must not touch another device's set.
+        for a in 0..<Int(LfoParamAddress.blockBase(1)) {
             XCTAssertEqual(first[UInt64(a)], LfoParamDefaults.value(UInt64(a)), "address \(a)")
+        }
+        for n in LfoFactoryPresets.all.indices {
+            XCTAssertTrue(LfoFactoryPresets.values(n).keys.allSatisfy { $0 < LfoParamAddress.blockBase(1) },
+                          "\(LfoFactoryPresets.all[n].name) reaches into another device's LFOs")
         }
         let op1 = DeviceProfile.op1Field
         for preset in LfoFactoryPresets.all {
@@ -621,7 +631,7 @@ final class LfoParamDescriptorTests: XCTestCase {
     private let all = LfoParamDescriptors.all
 
     func testEveryPublishedParameterIsListedOnceWithinTheAddressSpace() {
-        XCTAssertEqual(all.count, 96)
+        XCTAssertEqual(all.count, 224)   // 80 (the header, the OP-1's block, the stop group) + 72 each for the TX-6 and the TP-7
         XCTAssertEqual(Set(all.map(\.address)).count, all.count, "addresses are unique")
         XCTAssertEqual(Set(all.map(\.identifier)).count, all.count, "identifiers are unique")
         XCTAssertTrue(all.allSatisfy { Int($0.address) < LfoParamAddress.count })
@@ -634,13 +644,19 @@ final class LfoParamDescriptorTests: XCTestCase {
         let footer = all.suffix(2).map { "\($0.identifier)@\($0.address)" }
         XCTAssertEqual(footer, ["whenStopped@4", "onStop@5"])
         let lfo1 = all.filter { $0.groupId == "lfo1" }.map { "\($0.identifier)@\($0.address)" }
-        XCTAssertEqual(lfo1, ["lfo1On@100", "lfo1Track@101", "lfo1Invert@107", "lfo1Param@102", "lfo1ParamTX6@110",
-                              "lfo1ParamTP7@111", "lfo1Wave@103", "lfo1Rate@104", "lfo1Mode@108", "lfo1Center@105",
+        XCTAssertEqual(lfo1, ["lfo1On@100", "lfo1Track@101", "lfo1Invert@107", "lfo1Param@102",
+                              "lfo1Wave@103", "lfo1Rate@104", "lfo1Mode@108", "lfo1Center@105",
                               "lfo1Depth@106"])
         let lfo8 = all.filter { $0.groupId == "lfo8" }
         XCTAssertEqual(lfo8.first?.address, 240)
         XCTAssertEqual(lfo8.last?.address, 246)
-        XCTAssertEqual(Set(all.compactMap(\.groupId)), Set((1...8).map { "lfo\($0)" } + ["stop"]))
+        XCTAssertEqual(Set(all.compactMap(\.groupId)),
+                       Set((1...8).flatMap { ["lfo\($0)", "tx6lfo\($0)", "tp7lfo\($0)"] } + ["stop"]))
+        // The TX-6's and the TP-7's own LFOs, added with state version 5.
+        let tx6 = all.filter { $0.groupId == "tx6lfo1" }.map { "\($0.identifier)@\($0.address)" }
+        XCTAssertEqual(tx6, ["tx6Lfo1On@300", "tx6Lfo1Track@301", "tx6Lfo1Invert@307", "tx6Lfo1Param@302", "tx6Lfo1Wave@303",
+                             "tx6Lfo1Rate@304", "tx6Lfo1Mode@308", "tx6Lfo1Center@305", "tx6Lfo1Depth@306"])
+        XCTAssertEqual(all.filter { $0.groupId == "tp7lfo8" }.last.map { "\($0.identifier)@\($0.address)" }, "tp7Lfo8Depth@646")
     }
 
     /// Loose parameters come first, then the groups, each contiguous and in order.
@@ -650,7 +666,7 @@ final class LfoParamDescriptorTests: XCTestCase {
             guard let g = d.groupId else { XCTAssertTrue(seen.isEmpty, "\(d.identifier) is loose but follows a group"); continue }
             if seen.last != g { XCTAssertFalse(seen.contains(g), "\(g) is split"); seen.append(g) }
         }
-        XCTAssertEqual(seen, (1...8).map { "lfo\($0)" } + ["stop"])
+        XCTAssertEqual(seen, (1...8).map { "lfo\($0)" } + (1...8).map { "tx6lfo\($0)" } + (1...8).map { "tp7lfo\($0)" } + ["stop"])
     }
 
     func testMenusAndNumbersAreWellFormed() {
@@ -677,7 +693,7 @@ final class LfoParamDescriptorTests: XCTestCase {
     /// A slot's three param menus carry each device's own list, and the value strings match the
     /// names the panel shows.
     func testParamMenusCarryEachDevicesList() {
-        for (device, id) in ["lfo2Param", "lfo2ParamTX6", "lfo2ParamTP7"].enumerated() {
+        for (device, id) in ["lfo2Param", "tx6Lfo2Param", "tp7Lfo2Param"].enumerated() {
             let d = all.first { $0.identifier == id }!
             XCTAssertEqual(d.strings, LfoParamNames.params(device: device), id)
         }
@@ -819,11 +835,13 @@ final class LfoTrackRuleTests: XCTestCase {
         var core = LfoRenderCore()
         let bend = LfoParamTable.params[2].firstIndex { $0.id == "tp7.pitchbend" }!
         core.set(LfoParamAddress.device, 2)
-        for s in 1..<LfoKernel.capacity { core.set(LfoParamAddress.slot(s, LfoParamAddress.Slot.on), 0) }
-        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.track), 1)
-        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.paramTP7), Float(bend))
-        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.center), 49)
-        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.depth), 40)
+        // The TP-7's own LFOs: only slot 1, on track 1 (the pitch bend lives on the master).
+        typealias F = LfoParamAddress.Slot
+        core.set(LfoParamAddress.slot(0, F.on, device: 2), 1)
+        core.set(LfoParamAddress.slot(0, F.track, device: 2), 1)
+        core.set(LfoParamAddress.slot(0, F.param, device: 2), Float(bend))
+        core.set(LfoParamAddress.slot(0, F.center, device: 2), 49)
+        core.set(LfoParamAddress.slot(0, F.depth, device: 2), 40)
         var bends = 0
         let beatsPerBuffer = 512.0 / 48_000 * 120 / 60
         for i in 0..<300 {
@@ -832,5 +850,104 @@ final class LfoTrackRuleTests: XCTestCase {
             bends += (0..<core.outCount).filter { core.out[$0].status & 0xF0 == 0xE0 }.count
         }
         XCTAssertGreaterThan(bends, 20)
+    }
+}
+
+
+// MARK: - Each device's own LFOs
+
+/// The TX-6 and the TP-7 each keep their own set of LFOs (state version 5). Until then every device shared one set,
+/// so switching device carried the LFOs over.
+final class LfoPerDeviceTests: XCTestCase {
+    typealias F = LfoParamAddress.Slot
+    private let beats = 512.0 / 48_000 * 120 / 60
+
+    private func timing(_ i: Int) -> LfoHostTiming {
+        LfoHostTiming(playing: true, beat: Double(i) * beats, tempo: 120, sampleRate: 48_000, frames: 512)
+    }
+
+    private func sentStatuses(_ core: inout LfoRenderCore, buffers: Int = 200) -> Set<UInt8> {
+        var seen = Set<UInt8>()
+        for i in 0..<buffers {
+            core.render(sampleTime: Int64(i * 512), timing: timing(i), events: nil)
+            for k in 0..<core.outCount { seen.insert(core.out[k].status) }
+        }
+        return seen
+    }
+
+    func testTheTX6AndTheTP7StartWithEveryLfoOff() {
+        for d in 1..<LfoParamTable.devices.count {
+            for s in 0..<LfoKernel.capacity {
+                XCTAssertEqual(LfoParamDefaults.value(LfoParamAddress.slot(s, F.on, device: d)), 0, "device \(d) lfo \(s + 1)")
+            }
+        }
+        XCTAssertEqual(LfoParamDefaults.value(LfoParamAddress.slot(0, F.on)), 1, "the OP-1 keeps its three")
+        // So a fresh engine on a TX-6 sends nothing until an LFO is turned on.
+        var core = LfoRenderCore()
+        core.set(LfoParamAddress.device, 1)
+        XCTAssertTrue(sentStatuses(&core).isEmpty)
+    }
+
+    /// Switching device swaps the whole set, and each set is kept while the other is in use.
+    func testEachDeviceKeepsItsOwnLfos() {
+        var core = LfoRenderCore()
+        // The OP-1's defaults send CCs on channel 1 (status 0xB0). Give the TX-6 one LFO of its own, on track 2.
+        let tx6 = DeviceProfile.tx6
+        let j = LfoParamTable.params[1].firstIndex { LfoOutput.compile(spec: $0, track: 2, profile: tx6) != .none }!
+        core.set(LfoParamAddress.slot(0, F.on, device: 1), 1)
+        core.set(LfoParamAddress.slot(0, F.param, device: 1), Float(j))
+        core.set(LfoParamAddress.slot(0, F.track, device: 1), 2)
+        core.set(LfoParamAddress.slot(0, F.center, device: 1), 70)
+        core.set(LfoParamAddress.slot(0, F.depth, device: 1), 10)
+
+        core.set(LfoParamAddress.device, 1)
+        var want = LfoOutput.compile(spec: LfoParamTable.params[1][j], track: 2, profile: tx6)
+        guard case .cc(let status, let number, _) = want else { return XCTFail("not a CC") }
+        want = .none
+        var onTX6 = Set<UInt16>()
+        for i in 0..<200 {
+            core.render(sampleTime: Int64(i * 512), timing: timing(i), events: nil)
+            for k in 0..<core.outCount { onTX6.insert(UInt16(core.out[k].status) << 8 | UInt16(core.out[k].data1)) }
+        }
+        XCTAssertEqual(onTX6, [UInt16(status) << 8 | UInt16(number)], "only the TX-6's one LFO")
+
+        // Back to the OP-1: its three LFOs, none of the TX-6's.
+        core.set(LfoParamAddress.device, 0)
+        var onOP1 = Set<UInt16>()
+        for i in 200..<400 {
+            core.render(sampleTime: Int64(i * 512), timing: timing(i), events: nil)
+            for k in 0..<core.outCount { onOP1.insert(UInt16(core.out[k].status) << 8 | UInt16(core.out[k].data1)) }
+        }
+        XCTAssertFalse(onOP1.isEmpty)
+        XCTAssertFalse(onOP1.contains(UInt16(status) << 8 | UInt16(number)))
+        // The TX-6's values were kept untouched while the OP-1 was in use.
+        XCTAssertEqual(core.value(LfoParamAddress.slot(0, F.center, device: 1)), 70)
+        XCTAssertEqual(core.value(LfoParamAddress.slot(0, F.center)), 84, "and the OP-1's centre is its own")
+    }
+
+    /// A state from before version 5 had one shared set: each device's set starts as that set.
+    func testAVersion4StateGivesEveryDeviceItsLfos() {
+        var values: [UInt64: Float] = [
+            LfoParamAddress.device: 1,
+            LfoParamAddress.slot(0, F.on): 1, LfoParamAddress.slot(0, F.track): 3, LfoParamAddress.slot(0, F.wave): 2,
+            LfoParamAddress.slot(0, F.rate): 5, LfoParamAddress.slot(0, F.center): 40, LfoParamAddress.slot(0, F.depth): 12,
+            LfoParamAddress.slot(0, F.invert): 1, LfoParamAddress.slot(0, F.mode): 1,
+            LfoParamAddress.slot(0, F.paramTX6): 7, LfoParamAddress.slot(0, F.paramTP7): 2,
+        ]
+        LfoStateMigration.migrate(&values, fromVersion: 4)
+        for d in 1..<LfoParamTable.devices.count {
+            XCTAssertEqual(values[LfoParamAddress.slot(0, F.on, device: d)], 1)
+            XCTAssertEqual(values[LfoParamAddress.slot(0, F.track, device: d)], 3)
+            XCTAssertEqual(values[LfoParamAddress.slot(0, F.center, device: d)], 40)
+            XCTAssertEqual(values[LfoParamAddress.slot(0, F.invert, device: d)], 1)
+            XCTAssertEqual(values[LfoParamAddress.slot(0, F.mode, device: d)], 1)
+        }
+        XCTAssertEqual(values[LfoParamAddress.slot(0, F.param, device: 1)], 7, "the TX-6's own param")
+        XCTAssertEqual(values[LfoParamAddress.slot(0, F.param, device: 2)], 2, "the TP-7's own param")
+        // A current state is left alone.
+        var current: [UInt64: Float] = [LfoParamAddress.slot(0, F.center): 40, LfoParamAddress.slot(0, F.center, device: 1): 70]
+        let before = current
+        LfoStateMigration.migrate(&current, fromVersion: LfoStateMigration.currentVersion)
+        XCTAssertEqual(current, before)
     }
 }
