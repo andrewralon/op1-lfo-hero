@@ -45,6 +45,17 @@ int32_t olfh_device_count(void);
 int32_t olfh_device_token_count(int32_t device);
 int32_t olfh_device_token(int32_t device, int32_t k, char* buf, int32_t cap);
 
+// The panel (the shipping SwiftUI panel in an NSView). Main thread only.
+typedef float (*OlfhGetValue)(void* ctx, uint64_t address);
+typedef void (*OlfhSetValue)(void* ctx, uint64_t address, float value, int32_t event);   // event: 0 value, 1 touch, 2 release
+typedef int32_t (*OlfhDetailText)(void* ctx, char* buf, int32_t cap);                    // the footer's detail line
+int32_t olfh_panel_width(void);
+int32_t olfh_panel_height(void);
+void* olfh_panel_create(OlfhHandle engine, void* ctx, OlfhGetValue get, OlfhSetValue set, OlfhDetailText detail);
+void olfh_panel_attach(void* panel, void* parentNSView);
+void olfh_panel_detach(void* panel);
+void olfh_panel_destroy(void* panel);
+
 // Tell the app a plug-in is sending to this device (not from the render thread)
 void olfh_presence_post(int32_t device);
 

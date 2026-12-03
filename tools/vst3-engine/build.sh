@@ -9,7 +9,9 @@ for ARCH in arm64 x86_64; do
     swiftc -parse-as-library -emit-library -static -module-name OlfhEngine -O \
         -target "$ARCH-apple-macos14.0" -swift-version 5 \
         $E/LfoKernel.swift $E/Models.swift $E/DeviceProfile.swift $E/DeviceProfiles.swift $E/LfoParamNames.swift $E/PluginPresence.swift \
-        OlfhCAPI.swift -o "build/libolfh-$ARCH.a"
+        ../../ios/AUExtension/LfoPanelView.swift ../../ios/Sources/UI/LfoChipText.swift \
+        ../../ios/Sources/UI/Theme.swift ../../ios/Sources/UI/WaveformView.swift \
+        OlfhCAPI.swift OlfhPanel.swift -o "build/libolfh-$ARCH.a"
 done
 lipo -create build/libolfh-arm64.a build/libolfh-x86_64.a -output build/libolfh.a
 echo "built build/libolfh.a: $(lipo -archs build/libolfh.a)"

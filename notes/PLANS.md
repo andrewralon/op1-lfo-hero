@@ -829,8 +829,10 @@ hundred lines of C++ plus a few hundred of Swift glue.
         is not established. Suspects: the port is
         looked up once, when the plug-in is activated, so an endpoint that appears later or goes
         stale is never found (V3 must look it up again, and on a CoreMIDI change
-        notification); or a stale plug-in copy in the long-running Live. Treat it as a real risk
-        until V3 is done and tested by unplugging and replugging the device.
+        notification); or a stale plug-in copy in the long-running Live. V3 now looks the port up
+        again every second and was tried by unplugging and replugging the device (below). The user
+        confirms no automation ("Device On" or other) was in the set for that first run, so that is
+        not the explanation; closed, not pursued further.
       - Known gaps in the spike, all on the plan: no parameters, state or presets (Live logs
         "couldn't get processor state: not implemented"), no panel, no port picker, a hard-wired
         slot, and `render` is fed no host events (no on-note one-shots).

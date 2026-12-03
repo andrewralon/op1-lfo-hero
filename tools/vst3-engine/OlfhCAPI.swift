@@ -10,7 +10,7 @@ import Foundation
 // MARK: - Instance
 
 /// A render core plus the buffer the host's events are unpacked into (fixed, never grown).
-private struct OlfhInstance {
+struct OlfhInstance {
     let core: UnsafeMutablePointer<LfoRenderCore>
     let events: UnsafeMutablePointer<LfoInEvent>
 }
@@ -18,7 +18,7 @@ private struct OlfhInstance {
 public typealias OlfhHandle = UnsafeMutableRawPointer
 
 @inline(__always)
-private func instance(_ h: OlfhHandle) -> UnsafeMutablePointer<OlfhInstance> {
+func instance(_ h: OlfhHandle) -> UnsafeMutablePointer<OlfhInstance> {
     h.assumingMemoryBound(to: OlfhInstance.self)
 }
 

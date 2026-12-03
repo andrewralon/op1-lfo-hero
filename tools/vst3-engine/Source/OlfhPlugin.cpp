@@ -12,6 +12,9 @@
 #include "public.sdk/source/vst/vsteditcontroller.h"
 #include "public.sdk/source/vst/vstaudioeffect.h"
 #include "pluginterfaces/base/ibstream.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include "public.sdk/source/common/pluginview.h"
+#include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
@@ -27,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -46,6 +50,22 @@ namespace {
 /// The factory presets are one program list; its parameter's id is the list's id. Parameter ids are
 /// the engine's own addresses (0-259), so this is clear of them.
 constexpr ProgramListID kPresetListId = 1000;
+
+/// The engine, shared between the processor and the controller (the panel draws its live state:
+/// the LFO clock, each slot's last value). The processor makes it and tells the controller which one
+/// by id in a message; each side holds a reference, so it lives as long as either needs it. (The VST3
+/// split of processor and controller is kept for everything but this read-only view.)
+struct Engine
+{
+    OlfhHandle h;
+    std::atomic<uint32_t> portMask{0};   // bit d: device d's port is found (written by the port router)
+    Engine() : h(olfh_create()) {}
+    ~Engine() { olfh_destroy(h); }
+};
+
+std::mutex gRegistryMutex;
+std::unordered_map<int64_t, std::weak_ptr<Engine>> gRegistry;
+std::atomic<int64_t> gNextEngineId{1};
 
 // MARK: - The engine's parameter list, as the shell needs it
 
@@ -162,7 +182,7 @@ class PortRouter
 public:
     static constexpr int kMaxDevices = 8;
 
-    PortRouter() : devices(std::min((int) olfh_device_count(), (int) kMaxDevices))
+    explicit PortRouter(std::atomic<uint32_t>* foundMask) : devices(std::min((int) olfh_device_count(), (int) kMaxDevices)), mask(foundMask)
     {
         mach_timebase_info_data_t tb;
         mach_timebase_info(&tb);
@@ -250,6 +270,10 @@ private:
             const MIDIEndpointRef before = dest[d].exchange(now);
             if (now != before)
                 os_log(OS_LOG_DEFAULT, "olfh: device %d port %{public}s", d, now != 0 ? "found" : "lost");
+            if (mask != nullptr)
+            {
+                if (now != 0) mask->fetch_or(1u << d); else mask->fetch_and(~(1u << d));
+            }
         }
     }
 
@@ -270,6 +294,7 @@ private:
     }
 
     const int devices;
+    std::atomic<uint32_t>* mask;           // the engine's: which devices' ports are found
     MIDIClientRef client = 0;
     MIDIPortRef port = 0;
     double nsToMach = 1.0;
@@ -300,7 +325,35 @@ std::vector<uint8_t> readAll(IBStream* stream)
 class OlfhProcessor : public AudioEffect
 {
 public:
-    OlfhProcessor() { setControllerClass(kControllerUID); }
+    OlfhProcessor()
+    {
+        setControllerClass(kControllerUID);
+        shared = std::make_shared<Engine>();
+        engine = shared->h;
+        engineId = gNextEngineId++;
+        std::lock_guard<std::mutex> lock(gRegistryMutex);
+        gRegistry[engineId] = shared;
+    }
+
+    ~OlfhProcessor() override
+    {
+        std::lock_guard<std::mutex> lock(gRegistryMutex);
+        gRegistry.erase(engineId);
+    }
+
+    /// Once connected to the controller, tell it which engine to read the panel's live state from.
+    tresult PLUGIN_API connect(IConnectionPoint* other) SMTG_OVERRIDE
+    {
+        tresult r = AudioEffect::connect(other);
+        if (IMessage* msg = allocateMessage())
+        {
+            msg->setMessageID("olfh.engine");
+            msg->getAttributes()->setInt("id", engineId);
+            sendMessage(msg);
+            msg->release();
+        }
+        return r;
+    }
 
     tresult PLUGIN_API initialize(FUnknown* context) SMTG_OVERRIDE
     {
@@ -319,20 +372,10 @@ public:
 
     tresult PLUGIN_API setActive(TBool state) SMTG_OVERRIDE
     {
-        if (state && engine == nullptr)
-        {
-            engine = olfh_create();
-            packed.assign((size_t) olfh_event_capacity() * 4, 0);
-            router = std::make_unique<PortRouter>();
-            for (const auto& pending : restored) olfh_set(engine, (uint64_t) pending.first, (float) pending.second);
-            restored.clear();
-        }
-        else if (!state && engine != nullptr)
-        {
+        if (state && !router)
+            router = std::make_unique<PortRouter>(&shared->portMask);
+        else if (!state)
             router.reset();
-            olfh_destroy(engine);
-            engine = nullptr;
-        }
         return AudioEffect::setActive(state);
     }
 
@@ -342,32 +385,15 @@ public:
         std::vector<double> pairs(2 * 512);
         const int n = olfh_state_values(bytes.data(), (int32_t) bytes.size(), pairs.data(), (int32_t) pairs.size());
         if (n < 0) return kResultFalse;
-        for (int i = 0; i < n; ++i)
-        {
-            if (engine != nullptr) olfh_set(engine, (uint64_t) pairs[i * 2], (float) pairs[i * 2 + 1]);
-            else restored.emplace_back((uint64_t) pairs[i * 2], pairs[i * 2 + 1]);   // applied on activation
-        }
+        for (int i = 0; i < n; ++i) olfh_set(engine, (uint64_t) pairs[i * 2], (float) pairs[i * 2 + 1]);
         return kResultOk;
     }
 
     tresult PLUGIN_API getState(IBStream* stream) SMTG_OVERRIDE
     {
         if (stream == nullptr) return kResultFalse;
-        std::vector<uint8_t> bytes;
-        if (engine != nullptr)
-        {
-            bytes.resize((size_t) olfh_state_save(engine, nullptr, 0));
-            if (olfh_state_save(engine, bytes.data(), (int32_t) bytes.size()) != (int32_t) bytes.size()) return kResultFalse;
-        }
-        else
-        {
-            // Not active (or never rendered): a throwaway engine holds the defaults.
-            OlfhHandle tmp = olfh_create();
-            for (const auto& pending : restored) olfh_set(tmp, (uint64_t) pending.first, (float) pending.second);
-            bytes.resize((size_t) olfh_state_save(tmp, nullptr, 0));
-            olfh_state_save(tmp, bytes.data(), (int32_t) bytes.size());
-            olfh_destroy(tmp);
-        }
+        std::vector<uint8_t> bytes((size_t) olfh_state_save(engine, nullptr, 0));
+        if (olfh_state_save(engine, bytes.data(), (int32_t) bytes.size()) != (int32_t) bytes.size()) return kResultFalse;
         int32 wrote = 0;
         return stream->write(bytes.data(), (int32) bytes.size(), &wrote) == kResultOk && wrote == (int32) bytes.size() ? kResultOk : kResultFalse;
     }
@@ -381,7 +407,7 @@ public:
                     std::memset(data.outputs[b].channelBuffers32[c], 0, sizeof(float) * (size_t) data.numSamples);
             data.outputs[b].silenceFlags = ~(uint64) 0;
         }
-        if (engine == nullptr || data.numSamples <= 0) return kResultOk;
+        if (!router || data.numSamples <= 0) return kResultOk;
 
         const int32_t capacity = olfh_event_capacity();
         int32_t count = 0;
@@ -477,10 +503,11 @@ public:
     static FUnknown* createInstance(void*) { return (IAudioProcessor*) new OlfhProcessor(); }
 
 private:
-    OlfhHandle engine = nullptr;
-    std::unique_ptr<PortRouter> router;    // the MIDI port, kept up to date off the render thread
+    std::shared_ptr<Engine> shared;        // made with the processor, shared with the controller
+    OlfhHandle engine = nullptr;           // shared->h
+    int64_t engineId = 0;
+    std::unique_ptr<PortRouter> router;    // the MIDI port, kept up to date off the render thread (while active)
     std::vector<int64_t> packed;           // the host's events for one block, preallocated
-    std::vector<std::pair<uint64_t, double>> restored;   // a state set before activation
     double sampleRate = 44100.0;
     int64_t sampleCounter = 0;
 };
