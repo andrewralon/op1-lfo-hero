@@ -996,6 +996,14 @@ hundred lines of C++ plus a few hundred of Swift glue.
       the first factory preset was renamed "screenshot" → "pulse flute-peggios" (contents and position
       unchanged). 388 tests pass on iOS and macOS, `auval` passes, and `tools/au-host/audiff` against the
       earlier build differs only in that preset's name. The user keeps this build registered.
+      **Device auto, the track rule and the new defaults in Live (2026-12-03, user, pass):** with a TP-7 and then
+      an OP-1 plugged in, hot-swapping between them made the **device** menu and the **midi port** menu read
+      "auto (tp7)" then "auto (op1)" correctly; the track buttons a parameter cannot use are dimmed (no m on
+      volume, no 1-4 on pitch bend); a new instance says "on stop: reset". Why the TP-7's pitch bend did nothing
+      before: it is a master-only control, the slot was on track 1, and the engine had no output for that
+      pairing. The engine now drives the master for a master-only parameter whatever the track says, and the
+      panel shows and enforces it. Logic got the same device menu ("auto (...)" from a scan of the MIDI
+      destinations by the profiles' name tokens) through one shared rule, `LfoDeviceAuto`.
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.
