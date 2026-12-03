@@ -823,8 +823,10 @@ hundred lines of C++ plus a few hundred of Swift glue.
         sent to the IAC bus arrived at about 48 CC/s. Messages are timestamped sends.
       - **One unexplained first run:** the first build, loaded into a Live session that had
         been open for hours, put nothing on the OP-1's monitor. After a Live restart, with the
-        same send path plus logging and an IAC mirror, it worked (the log shows the port found).
-        The first build had no logging, so the cause is not established. Suspects: the port is
+        same send path plus logging and an IAC mirror, it worked (the log shows the port found);
+        **the original build, rebuilt from its commit, also worked after a restart** (with the
+        two old probe tracks deactivated), so the first failure did not reproduce and its cause
+        is not established. Suspects: the port is
         looked up once, when the plug-in is activated, so an endpoint that appears later or goes
         stale is never found (V3 must look it up again, and on a CoreMIDI change
         notification); or a stale plug-in copy in the long-running Live. Treat it as a real risk
@@ -832,9 +834,22 @@ hundred lines of C++ plus a few hundred of Swift glue.
       - Known gaps in the spike, all on the plan: no parameters, state or presets (Live logs
         "couldn't get processor state: not implemented"), no panel, no port picker, a hard-wired
         slot, and `render` is fed no host events (no on-note one-shots).
-- [ ] V1 🤖 **Neutral event input** on `LfoRenderCore.render`, a separate change to the *shipping*
+- [x] V1 🤖 **Neutral event input** (done 2026-12-03 on `feature/render-core-neutral-events`, `71f9a1a`; **a Logic pass by you is still open**, see below) on `LfoRenderCore.render`, a separate change to the *shipping*
       Audio Unit: it must pass the parity, restatement and real-time tests, `auval`, and a Logic
       check, and be mergeable without the VST3. Do it as its own PR.
+      **V1 result:** `LfoRenderCore.render` gained an `inEvents:count:` entry point over a new
+      `LfoInEvent` (a parameter change or a MIDI message); the Audio Unit's `events:` entry
+      point now converts its `AURenderEvent` list into a fixed 2048-event buffer and calls the
+      same body, so `OP1LFOHeroAudioUnit.swift` is **untouched**. The merge, the note-on trigger
+      and the pass-through are the same code. Eight new tests pin the two paths to identical
+      output (parameters, pass-through order, mixed lists, one-shot triggers, nil and negative
+      counts, the length cap, overflow counted in `inDropped`). **380 tests pass on iOS and on
+      macOS** (the real-time, parity and restatement suites included, so `@_noLocks` still
+      accepts the render path), and **`auval` passes twice** on the changed build. Not done:
+      a pass in Logic with a real project (yours), and the PR (not opened; your call).
+      The change is not on this branch yet: merge `feature/render-core-neutral-events` before V2.
+      Side effect worth knowing: running the Mac tests from a second worktree **re-registers that
+      worktree's plug-in over yours** (it did, and I restored the original with `pluginkit`).
 - [ ] V2 🤖 **VST3 shell:** ~96 parameters from `LfoParamTable` (same addresses, names and value
       strings), state and presets (the AU's state dictionary, so a preset means the same in both),
       `ProcessContext` → `LfoHostTiming` (tempo, `projectTimeMusic`, time signature, playing),
