@@ -1,23 +1,32 @@
-// V0 spike (notes/PLANS.md, "The real plug-in: scope and plan"): a bare VST3 instrument on the
-// Steinberg SDK (MIT) that runs the shipping Swift engine through olfh.h and sends what it
-// generates straight to a CoreMIDI port, each message timestamped to its own moment (E8).
+// op1 lfo hero as a VST3 instrument (notes/PLANS.md, "The real plug-in: scope and plan", step V2).
 //
-// Pass: Steinberg's validator passes, Live loads it, the CCs reach the OP-1, the bundle signs.
-// Throwaway: parameters, state, panel and a port picker are steps V2-V4. For now slot 0 is hard-set
-// to an OP-1 track-1 pan LFO, and the port is the first destination whose name contains
-// $OLFH_PORT (default "OP-1").
+// A thin shell: the engine is the shipping Swift one (`LfoRenderCore`, through olfh.h), the
+// parameters are its published list (`LfoParamDescriptors`), the state is its JSON state, and what
+// it generates goes straight to the device's CoreMIDI port, each message timestamped to its own
+// moment (measured in notes/PLANS.md, E6-E9). The host's transport and tempo drive the LFOs.
+//
+// Still to come (V3, V4): a port picker and hot-plug handling, the panel. For now the port is the
+// first destination whose name contains one of the current device's name fragments (or
+// $OLFH_PORT), looked up when the plug-in is activated.
 #include "public.sdk/source/main/pluginfactory.h"
 #include "public.sdk/source/vst/vsteditcontroller.h"
 #include "public.sdk/source/vst/vstaudioeffect.h"
+#include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivstevents.h"
+#include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/vsttypes.h"
 
+#include <CoreFoundation/CoreFoundation.h>
 #include <CoreMIDI/CoreMIDI.h>
 #include <mach/mach_time.h>
+#include <os/log.h>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <os/log.h>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 extern "C" {
 #include "olfh.h"
@@ -31,7 +40,99 @@ static const FUID kControllerUID(0x7A3C1E55, 0x4B2D4F10, 0x9D6A0C21, 0x5E8B1F02)
 
 namespace {
 
-/// Raw CoreMIDI, as in the Logic app (USBMidi.swift) and as measured in the Live experiments.
+/// The factory presets are one program list; its parameter's id is the list's id. Parameter ids are
+/// the engine's own addresses (0-259), so this is clear of them.
+constexpr ProgramListID kPresetListId = 1000;
+
+// MARK: - The engine's parameter list, as the shell needs it
+
+struct Desc
+{
+    uint64_t address = 0;
+    double min = 0, max = 1, def = 0;
+    int unit = 0;                 // 0 indexed, 1 bpm, 2 generic
+    int stringCount = 0;          // 0 = a plain number
+    std::string id, name, groupId, groupName;
+    std::vector<std::string> strings;
+    bool isMenu() const { return stringCount > 0; }
+};
+
+std::string text(int32_t i, int32_t field, int32_t k = 0)
+{
+    char buf[256];
+    olfh_desc_text(i, field, k, buf, sizeof(buf));
+    return buf;
+}
+
+const std::vector<Desc>& descriptors()
+{
+    static const std::vector<Desc> all = [] {
+        std::vector<Desc> v;
+        for (int32_t i = 0, n = olfh_desc_count(); i < n; ++i)
+        {
+            Desc d;
+            d.address = olfh_desc_address(i);
+            d.min = olfh_desc_min(i);
+            d.max = olfh_desc_max(i);
+            d.def = olfh_desc_default(i);
+            d.unit = olfh_desc_unit(i);
+            d.stringCount = olfh_desc_string_count(i);
+            d.id = text(i, 0);
+            d.name = text(i, 1);
+            d.groupId = text(i, 2);
+            d.groupName = text(i, 3);
+            for (int k = 0; k < d.stringCount; ++k) d.strings.push_back(text(i, 4, k));
+            v.push_back(std::move(d));
+        }
+        return v;
+    }();
+    return all;
+}
+
+const Desc* find(ParamID id)
+{
+    static const std::unordered_map<uint64_t, const Desc*> byAddress = [] {
+        std::unordered_map<uint64_t, const Desc*> m;
+        for (const auto& d : descriptors()) m[d.address] = &d;
+        return m;
+    }();
+    auto it = byAddress.find(id);
+    return it == byAddress.end() ? nullptr : it->second;
+}
+
+/// A normalized host value → the engine's plain value, as the controller's own parameter objects
+/// convert (a menu: the nearest index; a number: linear).
+double toPlain(const Desc& d, ParamValue norm)
+{
+    if (norm < 0) norm = 0;
+    if (norm > 1) norm = 1;
+    if (d.isMenu()) return std::floor(norm * (d.stringCount - 1) + 0.5);
+    return d.min + norm * (d.max - d.min);
+}
+
+ParamValue toNormalized(const Desc& d, double plain)
+{
+    const double span = d.max - d.min;
+    return span <= 0 ? 0 : std::fmin(1.0, std::fmax(0.0, (plain - d.min) / span));
+}
+
+/// UTF-8 → the SDK's UTF-16 `String128` (the ratio labels contain "×").
+void toTChar(const std::string& s, TChar* out, int cap = 128)
+{
+    CFStringRef cf = CFStringCreateWithBytes(nullptr, (const UInt8*) s.data(), (CFIndex) s.size(), kCFStringEncodingUTF8, false);
+    CFIndex n = 0;
+    if (cf != nullptr)
+    {
+        n = CFStringGetLength(cf);
+        if (n > cap - 1) n = cap - 1;
+        CFStringGetCharacters(cf, CFRangeMake(0, n), (UniChar*) out);
+        CFRelease(cf);
+    }
+    out[n] = 0;
+}
+
+// MARK: - CoreMIDI out (as measured in the Live experiments, E6-E9)
+
 struct DirectOut
 {
     MIDIClientRef client = 0;
@@ -39,28 +140,30 @@ struct DirectOut
     MIDIEndpointRef dest = 0;
     double nsToMach = 1.0;
 
-    explicit DirectOut(const char* needle)
+    /// The first destination whose display name contains any of `needles` (case-insensitive).
+    explicit DirectOut(const std::vector<std::string>& needles)
     {
         mach_timebase_info_data_t tb;
         mach_timebase_info(&tb);
         nsToMach = double(tb.denom) / double(tb.numer);
         MIDIClientCreate(CFSTR("op1 lfo hero"), nullptr, nullptr, &client);
         MIDIOutputPortCreate(client, CFSTR("out"), &port);
-        CFStringRef want = CFStringCreateWithCString(nullptr, needle, kCFStringEncodingUTF8);
         for (ItemCount i = 0; i < MIDIGetNumberOfDestinations() && dest == 0; ++i)
         {
             MIDIEndpointRef e = MIDIGetDestination(i);
             CFStringRef name = nullptr;
             MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &name);
-            if (name != nullptr)
+            if (name == nullptr) continue;
+            for (const auto& needle : needles)
             {
-                if (CFStringFindWithOptions(name, want, CFRangeMake(0, CFStringGetLength(name)),
-                                            kCFCompareCaseInsensitive, nullptr))
+                CFStringRef want = CFStringCreateWithCString(nullptr, needle.c_str(), kCFStringEncodingUTF8);
+                if (CFStringFindWithOptions(name, want, CFRangeMake(0, CFStringGetLength(name)), kCFCompareCaseInsensitive, nullptr))
                     dest = e;
-                CFRelease(name);
+                CFRelease(want);
+                if (dest != 0) break;
             }
+            CFRelease(name);
         }
-        CFRelease(want);
     }
     ~DirectOut()
     {
@@ -68,18 +171,44 @@ struct DirectOut
         if (client) MIDIClientDispose(client);
     }
     bool ok() const { return dest != 0; }
-    void send(uint8_t s, uint8_t d1, uint8_t d2, uint64_t whenTicks) const
+    void send(const int64_t* e, uint64_t whenTicks) const
     {
-        const Byte bytes[3] = { s, d1, d2 };
+        const Byte bytes[3] = { (Byte) e[1], (Byte) e[2], (Byte) e[3] };
         Byte buf[64];
         auto* list = reinterpret_cast<MIDIPacketList*>(buf);
         auto* pkt = MIDIPacketListInit(list);
-        MIDIPacketListAdd(list, sizeof(buf), pkt, whenTicks, 3, bytes);
+        MIDIPacketListAdd(list, sizeof(buf), pkt, whenTicks, (ByteCount) e[4], bytes);
         MIDISend(port, dest, list);
     }
 };
 
+std::vector<std::string> portNeedles(int device)
+{
+    if (const char* want = std::getenv("OLFH_PORT")) return { want };
+    std::vector<std::string> out;
+    for (int32_t k = 0, n = olfh_device_token_count(device); k < n; ++k)
+    {
+        char buf[64];
+        olfh_device_token(device, k, buf, sizeof(buf));
+        out.push_back(buf);
+    }
+    return out;
+}
+
+/// All bytes of a stream.
+std::vector<uint8_t> readAll(IBStream* stream)
+{
+    std::vector<uint8_t> bytes;
+    uint8_t chunk[4096];
+    int32 got = 0;
+    while (stream != nullptr && stream->read(chunk, sizeof(chunk), &got) == kResultOk && got > 0)
+        bytes.insert(bytes.end(), chunk, chunk + got);
+    return bytes;
+}
+
 } // namespace
+
+// MARK: - Processor
 
 class OlfhProcessor : public AudioEffect
 {
@@ -91,7 +220,7 @@ public:
         tresult r = AudioEffect::initialize(context);
         if (r != kResultOk) return r;
         addAudioOutput(STR16("Stereo Out"), SpeakerArr::kStereo);
-        addEventInput(STR16("MIDI In"), 1);   // Live refuses an instrument without an event input
+        addEventInput(STR16("MIDI In"), 1);   // notes pass through to the device; Live also requires an event input
         return kResultOk;
     }
 
@@ -106,28 +235,59 @@ public:
         if (state && engine == nullptr)
         {
             engine = olfh_create();
-            // Slot 0: an OP-1 track-1 pan LFO. Every other slot off.
-            for (uint64_t s = 1; s < 8; ++s) olfh_set(engine, 100 + s * 20 + 0, 0);
-            olfh_set(engine, 100 + 0, 1);    // on
-            olfh_set(engine, 100 + 1, 1);    // track 1
-            olfh_set(engine, 100 + 2, 1);    // OP-1 parameter 1 = pan
-            olfh_set(engine, 100 + 3, 0);    // sine
-            olfh_set(engine, 100 + 4, 3);    // rate index
-            olfh_set(engine, 100 + 5, 50);   // centre
-            olfh_set(engine, 100 + 6, 40);   // depth
-            const char* want = std::getenv("OLFH_PORT");
-            out = new DirectOut(want != nullptr ? want : "OP-1");
-            mirror = new DirectOut("IAC");   // a second copy, so a monitor on the IAC bus sees what is sent
-            os_log(OS_LOG_DEFAULT, "olfh: active; port %{public}s found=%d, mirror found=%d",
-                   want != nullptr ? want : "OP-1", (int) out->ok(), (int) mirror->ok());
+            packed.assign((size_t) olfh_event_capacity() * 4, 0);
+            for (int d = 0, n = olfh_device_count(); d < n; ++d)
+            {
+                outs.push_back(new DirectOut(portNeedles(d)));
+                os_log(OS_LOG_DEFAULT, "olfh: device %d port found=%d", d, (int) outs.back()->ok());
+            }
+            for (const auto& pending : restored) olfh_set(engine, (uint64_t) pending.first, (float) pending.second);
+            restored.clear();
         }
         else if (!state && engine != nullptr)
         {
-            delete out; out = nullptr;
-            delete mirror; mirror = nullptr;
-            olfh_destroy(engine); engine = nullptr;
+            for (auto* o : outs) delete o;
+            outs.clear();
+            olfh_destroy(engine);
+            engine = nullptr;
         }
         return AudioEffect::setActive(state);
+    }
+
+    tresult PLUGIN_API setState(IBStream* stream) SMTG_OVERRIDE
+    {
+        auto bytes = readAll(stream);
+        std::vector<double> pairs(2 * 512);
+        const int n = olfh_state_values(bytes.data(), (int32_t) bytes.size(), pairs.data(), (int32_t) pairs.size());
+        if (n < 0) return kResultFalse;
+        for (int i = 0; i < n; ++i)
+        {
+            if (engine != nullptr) olfh_set(engine, (uint64_t) pairs[i * 2], (float) pairs[i * 2 + 1]);
+            else restored.emplace_back((uint64_t) pairs[i * 2], pairs[i * 2 + 1]);   // applied on activation
+        }
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API getState(IBStream* stream) SMTG_OVERRIDE
+    {
+        if (stream == nullptr) return kResultFalse;
+        std::vector<uint8_t> bytes;
+        if (engine != nullptr)
+        {
+            bytes.resize((size_t) olfh_state_save(engine, nullptr, 0));
+            if (olfh_state_save(engine, bytes.data(), (int32_t) bytes.size()) != (int32_t) bytes.size()) return kResultFalse;
+        }
+        else
+        {
+            // Not active (or never rendered): a throwaway engine holds the defaults.
+            OlfhHandle tmp = olfh_create();
+            for (const auto& pending : restored) olfh_set(tmp, (uint64_t) pending.first, (float) pending.second);
+            bytes.resize((size_t) olfh_state_save(tmp, nullptr, 0));
+            olfh_state_save(tmp, bytes.data(), (int32_t) bytes.size());
+            olfh_destroy(tmp);
+        }
+        int32 wrote = 0;
+        return stream->write(bytes.data(), (int32) bytes.size(), &wrote) == kResultOk && wrote == (int32) bytes.size() ? kResultOk : kResultFalse;
     }
 
     tresult PLUGIN_API process(ProcessData& data) SMTG_OVERRIDE
@@ -139,7 +299,63 @@ public:
                     std::memset(data.outputs[b].channelBuffers32[c], 0, sizeof(float) * (size_t) data.numSamples);
             data.outputs[b].silenceFlags = ~(uint64) 0;
         }
-        if (engine == nullptr) return kResultOk;
+        if (engine == nullptr || data.numSamples <= 0) return kResultOk;
+
+        const int32_t capacity = olfh_event_capacity();
+        int32_t count = 0;
+
+        // Parameter changes, as engine parameter events (applied at the start of the buffer, which
+        // is how the engine treats them: a parameter is a setting, not audio).
+        if (data.inputParameterChanges != nullptr)
+        {
+            for (int32 i = 0, n = data.inputParameterChanges->getParameterCount(); i < n; ++i)
+            {
+                IParamValueQueue* q = data.inputParameterChanges->getParameterData(i);
+                if (q == nullptr || q->getPointCount() == 0) continue;
+                int32 offset = 0;
+                ParamValue v = 0;
+                q->getPoint(q->getPointCount() - 1, offset, v);
+                const ParamID id = q->getParameterId();
+                if (id == kPresetListId)
+                {
+                    const int presets = olfh_preset_count();
+                    const int index = presets > 0 ? (int) std::floor(v * (presets - 1) + 0.5) : 0;
+                    double pairs[2 * 512];
+                    const int n2 = olfh_preset_values(index, pairs, 2 * 512);
+                    for (int k = 0; k < n2 && count < capacity; ++k)
+                        olfh_pack_param(&packed[(size_t) count++ * 4], (uint64_t) pairs[k * 2], (float) pairs[k * 2 + 1]);
+                }
+                else if (const Desc* d = find(id))
+                {
+                    if (count < capacity)
+                        olfh_pack_param(&packed[(size_t) count++ * 4], d->address, (float) toPlain(*d, v));
+                }
+            }
+        }
+
+        // Notes pass through to the device, merged with the LFO's messages in time order.
+        if (data.inputEvents != nullptr)
+        {
+            Event e;
+            for (int32 i = 0, n = data.inputEvents->getEventCount(); i < n && count < capacity; ++i)
+            {
+                if (data.inputEvents->getEvent(i, e) != kResultOk) continue;
+                if (e.type == Event::kNoteOnEvent)
+                {
+                    const int vel = (int) std::lround(e.noteOn.velocity * 127.0);
+                    olfh_pack_midi(&packed[(size_t) count++ * 4], sampleCounter + e.sampleOffset, 3,
+                                   (uint8_t) (0x90 | (e.noteOn.channel & 0x0F)), (uint8_t) (e.noteOn.pitch & 0x7F),
+                                   (uint8_t) (vel < 1 ? 1 : (vel > 127 ? 127 : vel)));
+                }
+                else if (e.type == Event::kNoteOffEvent)
+                {
+                    const int vel = (int) std::lround(e.noteOff.velocity * 127.0);
+                    olfh_pack_midi(&packed[(size_t) count++ * 4], sampleCounter + e.sampleOffset, 3,
+                                   (uint8_t) (0x80 | (e.noteOff.channel & 0x0F)), (uint8_t) (e.noteOff.pitch & 0x7F),
+                                   (uint8_t) (vel < 0 ? 0 : (vel > 127 ? 127 : vel)));
+                }
+            }
+        }
 
         bool playing = false;
         double beat = 0, tempo = 120, beatsPerBar = 4, meterBeat = 1, barStart = 0;
@@ -157,34 +373,24 @@ public:
         }
 
         olfh_render(engine, sampleCounter, playing, beat, tempo, sampleRate, data.numSamples,
-                    beatsPerBar, meterBeat, barStart);
+                    beatsPerBar, meterBeat, barStart, packed.data(), count);
 
-        const int32_t produced = olfh_out_count(engine);
-        if (out != nullptr || mirror != nullptr)
+        // To the current device's port, each message at its own moment.
+        int device = (int) std::lround(olfh_get(engine, 0));
+        if (device < 0 || device >= (int) outs.size()) device = 0;
+        if (device < (int) outs.size() && outs[(size_t) device]->ok())
         {
+            const DirectOut& out = *outs[(size_t) device];
             const uint64_t now = mach_absolute_time();
-            for (int32_t i = 0; i < produced; ++i)
+            for (int32_t i = 0, n = olfh_out_count(engine); i < n; ++i)
             {
-                int64_t e[4];
+                int64_t e[5];
                 olfh_out_get(engine, i, e);
                 int64_t offset = e[0] - sampleCounter;
                 if (offset < 0) offset = 0;
                 const double ns = 1.0e9 * (double) offset / sampleRate;
-                if (out != nullptr && out->ok())
-                    out->send((uint8_t) e[1], (uint8_t) e[2], (uint8_t) e[3], now + (uint64_t) (ns * out->nsToMach));
-                if (mirror != nullptr && mirror->ok())
-                    mirror->send((uint8_t) e[1], (uint8_t) e[2], (uint8_t) e[3], now + (uint64_t) (ns * mirror->nsToMach));
-                ++sent;
+                out.send(e, now + (uint64_t) (ns * out.nsToMach));
             }
-        }
-        // Once a second: what the host says and what came out.
-        blocks += 1;
-        samplesSinceLog += data.numSamples;
-        if (samplesSinceLog >= (int64_t) sampleRate)
-        {
-            samplesSinceLog = 0;
-            os_log(OS_LOG_DEFAULT, "olfh: blocks=%lld playing=%d beat=%.3f tempo=%.2f ctx=%d sent=%lld",
-                   (long long) blocks, (int) playing, beat, tempo, (int) (data.processContext != nullptr), (long long) sent);
         }
         sampleCounter += data.numSamples;
         return kResultOk;
@@ -194,28 +400,127 @@ public:
 
 private:
     OlfhHandle engine = nullptr;
-    DirectOut* out = nullptr;
-    DirectOut* mirror = nullptr;
-    int64_t blocks = 0, sent = 0, samplesSinceLog = 0;
+    std::vector<DirectOut*> outs;          // one per device, found when activated
+    std::vector<int64_t> packed;           // the host's events for one block, preallocated
+    std::vector<std::pair<uint64_t, double>> restored;   // a state set before activation
     double sampleRate = 44100.0;
     int64_t sampleCounter = 0;
 };
 
-class OlfhController : public EditController
+// MARK: - Controller
+
+class OlfhController : public EditControllerEx1
 {
 public:
+    tresult PLUGIN_API initialize(FUnknown* context) SMTG_OVERRIDE
+    {
+        tresult r = EditControllerEx1::initialize(context);
+        if (r != kResultOk) return r;
+
+        // Units: the root (which owns the factory presets), and one per lfo plus "stop".
+        addUnit(new Unit(STR16("Root"), kRootUnitId, kNoParentUnitId, kPresetListId));
+        std::unordered_map<std::string, UnitID> units;
+        UnitID nextUnit = 1;
+        for (const auto& d : descriptors())
+        {
+            if (d.groupId.empty() || units.count(d.groupId)) continue;
+            String128 title;
+            toTChar(d.groupName, title);
+            units[d.groupId] = nextUnit;
+            addUnit(new Unit(title, nextUnit++, kRootUnitId));
+        }
+
+        // The factory presets: a program list whose parameter is the program change.
+        auto* presets = new ProgramList(STR16("Factory"), kPresetListId, kRootUnitId);
+        for (int32_t i = 0, n = olfh_preset_count(); i < n; ++i)
+        {
+            char buf[128];
+            olfh_preset_name(i, buf, sizeof(buf));
+            String128 name;
+            toTChar(buf, name);
+            presets->addProgram(name);
+        }
+        addProgramList(presets);
+        parameters.addParameter(presets->getParameter());
+
+        // Every published parameter, under its address.
+        for (const auto& d : descriptors())
+        {
+            String128 title;
+            toTChar(d.name, title);
+            const UnitID unit = d.groupId.empty() ? kRootUnitId : units[d.groupId];
+            if (d.isMenu())
+            {
+                auto* p = new StringListParameter(title, (ParamID) d.address, nullptr,
+                                                  ParameterInfo::kCanAutomate | ParameterInfo::kIsList, unit);
+                for (const auto& s : d.strings)
+                {
+                    String128 str;
+                    toTChar(s, str);
+                    p->appendString(str);
+                }
+                p->setNormalized(toNormalized(d, d.def));
+                parameters.addParameter(p);
+            }
+            else
+            {
+                String128 unitName;
+                toTChar(d.unit == 1 ? "bpm" : "", unitName);
+                // The steps hosts snap a drag to: whole beats, whole display values 0-99.
+                const int steps = d.id == "fixedBeats" ? 15 : (d.unit == 2 ? 99 : 0);
+                auto* p = new RangeParameter(title, (ParamID) d.address, unitName, d.min, d.max, d.def, steps,
+                                             ParameterInfo::kCanAutomate, unit);
+                parameters.addParameter(p);
+            }
+        }
+        return kResultOk;
+    }
+
+    /// The host restores the controller from the processor's saved state.
+    tresult PLUGIN_API setComponentState(IBStream* state) SMTG_OVERRIDE
+    {
+        auto bytes = readAll(state);
+        std::vector<double> pairs(2 * 512);
+        const int n = olfh_state_values(bytes.data(), (int32_t) bytes.size(), pairs.data(), (int32_t) pairs.size());
+        if (n < 0) return kResultFalse;
+        for (int i = 0; i < n; ++i) applyPlain((uint64_t) pairs[i * 2], pairs[i * 2 + 1]);
+        return kResultOk;
+    }
+
+    /// Picking a factory preset moves every parameter, as the processor does for itself.
+    tresult PLUGIN_API setParamNormalized(ParamID tag, ParamValue value) SMTG_OVERRIDE
+    {
+        tresult r = EditControllerEx1::setParamNormalized(tag, value);
+        if (tag == kPresetListId)
+        {
+            const int presets = olfh_preset_count();
+            const int index = presets > 0 ? (int) std::floor(value * (presets - 1) + 0.5) : 0;
+            double pairs[2 * 512];
+            const int n = olfh_preset_values(index, pairs, 2 * 512);
+            for (int i = 0; i < n; ++i) applyPlain((uint64_t) pairs[i * 2], pairs[i * 2 + 1]);
+        }
+        return r;
+    }
+
     static FUnknown* createInstance(void*) { return (IEditController*) new OlfhController(); }
+
+private:
+    void applyPlain(uint64_t address, double plain)
+    {
+        if (const Desc* d = find((ParamID) address))
+            EditControllerEx1::setParamNormalized((ParamID) address, toNormalized(*d, plain));
+    }
 };
 
 // Called by the SDK's module entry points when the host loads and unloads the bundle.
 bool InitModule() { return true; }
 bool DeinitModule() { return true; }
 
-BEGIN_FACTORY_DEF("andrew ralon (experiment)", "", "")
+BEGIN_FACTORY_DEF("andrew ralon", "", "")
     DEF_CLASS2(INLINE_UID_FROM_FUID(kProcessorUID), PClassInfo::kManyInstances, kVstAudioEffectClass,
-               "op1 lfo hero V0 spike", Vst::kDistributable, Vst::PlugType::kInstrumentSynth, "0.0.1",
+               "op1 lfo hero", Vst::kDistributable, Vst::PlugType::kInstrumentSynth, "0.0.2",
                kVstVersionString, OlfhProcessor::createInstance)
     DEF_CLASS2(INLINE_UID_FROM_FUID(kControllerUID), PClassInfo::kManyInstances, kVstComponentControllerClass,
-               "op1 lfo hero V0 spike controller", 0, "", "0.0.1", kVstVersionString,
+               "op1 lfo hero controller", 0, "", "0.0.2", kVstVersionString,
                OlfhController::createInstance)
 END_FACTORY

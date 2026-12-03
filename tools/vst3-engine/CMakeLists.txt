@@ -2,7 +2,7 @@
 # builds build/libolfh.a), and clone the SDK into build/vst3sdk (README.md).
 cmake_minimum_required(VERSION 3.25)
 set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0)
-project(OlfhV0 VERSION 0.0.1 LANGUAGES C CXX)
+project(OlfhV0 VERSION 0.0.2 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 
 set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF)

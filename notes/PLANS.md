@@ -850,10 +850,31 @@ hundred lines of C++ plus a few hundred of Swift glue.
       The change is not on this branch yet: merge `feature/render-core-neutral-events` before V2.
       Side effect worth knowing: running the Mac tests from a second worktree **re-registers that
       worktree's plug-in over yours** (it did, and I restored the original with `pluginkit`).
-- [ ] V2 🤖 **VST3 shell:** ~96 parameters from `LfoParamTable` (same addresses, names and value
+- [~] V2 🤖 **VST3 shell** (built and validator-clean 2026-12-03; **not yet tried in Live**): ~96 parameters from `LfoParamTable` (same addresses, names and value
       strings), state and presets (the AU's state dictionary, so a preset means the same in both),
       `ProcessContext` → `LfoHostTiming` (tempo, `projectTimeMusic`, time signature, playing),
       parameter changes → `set`, incoming notes → the on-note one-shots, the kernel's events out.
+      **V2 result:**
+      - **V2a, on the shipping branch** (`d0652ca`, `feature/render-core-neutral-events`): the AU's
+        parameter list lived inside `LfoParameterTree` in the AU glue, so the VST3 could not have
+        shared it. It is now `LfoParamDescriptors.all` (shared engine code; the AU builds its tree
+        from it), and the state upgrade is `LfoStateMigration.migrate`. **`auval`'s published
+        parameter listing (96 parameters, ID hashes, names, ranges, strings, groups, presets) is
+        byte-identical before and after**; 388 tests pass on iOS and macOS.
+      - **V2b, the shell** (`tools/vst3-engine/`): the C interface now covers events, the
+        descriptors, presets, state and device port names; the VST3 exposes the 96 parameters (ids =
+        engine addresses, one unit per lfo and "stop", menus as string lists, bpm and 0-99 as ranges),
+        the factory presets as a program list, the JSON state, `ProcessContext` → host timing, parameter
+        changes and notes → engine events, and timestamped CoreMIDI out to the current device's port.
+        **Steinberg's validator: 47/47** with real parameters and state; a host-less C++ harness checks an
+        LFO configured only through parameter events, notes passing through in time order, state round
+        trip, migration and presets.
+      - Decisions: parameter ids are the engine addresses (frozen with them); notes pass through to the
+        device (a MIDI clip on the track plays the device, in step with the LFOs); the class id is still
+        the spike's (never released), and **freezes at the first release**. A program change applies
+        the preset in both the processor and the controller from the same table.
+      - Not done: any panel (V4), the port picker and hot-plug (V3; the port is still looked up once),
+        `Live` trial of parameters, presets, save and reopen, and notes through the plug-in (V5).
 - [ ] V3 🤖 **MIDI output:** find the port from the device profile's name tokens; a port picker
       saved in the state; hot-plug (unplugging leaves stale endpoints, see `tools/midi/README.md`);
       every send timestamped (now + the event's sample offset, as in E8); on stop, the existing
