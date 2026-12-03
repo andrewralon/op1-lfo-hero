@@ -691,6 +691,33 @@ with the channels intact?
       receiver tracks, with Live's own "Track" output for the OP-1 port off. (The knob positions
       on the mixer screen were not reported; the monitor line is the proof of delivery.) Timing is
       still unmeasured, and the TX-6 and TP-7 were not tried.
+- [x] E8 🙋 **Result: host sync works, and the timestamped direct send is as steady as Live's own.**
+      Live 12.2.7, 120 bpm, 48 kHz, 512-sample buffer (output latency 12.9 ms), transport started
+      mid-window. The probe sends a CC on every 16th of the host playhead (`getPlayHead()`: bpm,
+      ppq, playing) by three paths to IAC; `tools/midi/miditimes` stamps each arrival.
+
+      | Path | spacing, ms (ideal 125.00) | sd | 16ths skipped or repeated |
+      |---|---|---|---|
+      | through Live's routing (CC 21) | 125.00 | 0.02 | 0 |
+      | direct, sent "now" (CC 41) | 124.97, range 117-128 | **4.81** | 0 |
+      | direct, timestamped to the 16th (CC 61) | 125.00 | 0.04 | 0 |
+
+      Against the Live-routed copy of the same 16th: the "now" path lands 16.7 ms early with
+      3.1 ms of jitter, the timestamped path **11.6 ms early with 0.03 ms of jitter**.
+      - Nothing was sent until play was pressed (16 s of silence first); no 16th was lost.
+      - **Send "now" is not good enough:** it is quantised to the audio block (about 10.7 ms
+        here), so an LFO would stair-step by a block. Timestamp every send to the event's own
+        moment (`MIDISend` with now + sample offset) and the jitter disappears.
+      - The 11.6 ms is Live delaying its own routed MIDI by the output latency (12.9 ms) so it
+        lines up with its audio; a direct send is not delayed. The "about 11 ms" in the JUCE
+        forum posts is probably this, the other way round: the direct path is not slow, Live's
+        routed path is late. Fine for CC automation to a hardware device; if exact alignment with
+        Live's own audio ever matters, the plug-in needs an offset setting (it cannot read the
+        host's output latency).
+      - Not done: other buffer sizes (the timestamped path should not depend on them: the next
+        run should show the same offset tracking the output latency); the real OP-1 over USB
+        (IAC was the receiver, so the USB driver's own delay is not in these numbers); loop,
+        tempo changes and a stop mid-run.
 - [ ] E5 🙋 Decide. What the results leave:
       - **One VST3 that sends straight to the device's CoreMIDI port (E6):** the leading option now:
         one plug-in, all channels. Needs the timing and the real-device checks listed under E6.
