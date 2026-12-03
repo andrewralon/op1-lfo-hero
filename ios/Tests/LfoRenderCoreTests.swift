@@ -781,3 +781,56 @@ final class LfoDeviceAutoTests: XCTestCase {
         _ = LfoDeviceAuto.scan()
     }
 }
+
+// MARK: - Which track a parameter lives on
+
+/// A master-only parameter (the TP-7's pitch bend, the TX-6's fx buses) has no per-track binding. The panel
+/// used to let a slot pick it on track 1 and then send nothing; the app switches the master on for it.
+final class LfoTrackRuleTests: XCTestCase {
+
+    func testAMasterOnlyParameterDrivesTheMasterOnEveryTrack() {
+        var checked = 0
+        for (d, profile) in LfoParamTable.devices.enumerated() {
+            for spec in LfoParamTable.params[d] where spec.isMasterOnly && spec.lfoTargetable {
+                let master = LfoOutput.compile(spec: spec, track: 0, profile: profile)
+                if master.isNone { continue }   // not drivable by an LFO at all (transport and the like)
+                for t in 1...profile.trackCount {
+                    XCTAssertEqual(LfoOutput.compile(spec: spec, track: t, profile: profile), master, "\(profile.id) \(spec.id) on \(t)")
+                }
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 2, "the TP-7's bend and the TX-6's fx buses at least")
+    }
+
+    func testATrackOnlyParameterIsNotOnTheMaster() {
+        var checked = 0
+        for (d, profile) in LfoParamTable.devices.enumerated() {
+            for spec in LfoParamTable.params[d] where !spec.isMasterCapable && !spec.isMasterOnly {
+                XCTAssertTrue(LfoOutput.compile(spec: spec, track: 0, profile: profile).isNone, "\(profile.id) \(spec.id)")
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 5)
+    }
+
+    /// The report that started this: a TP-7 pitch-bend LFO on track 1 sent nothing.
+    func testTP7PitchBendOnTrack1SendsThroughTheCore() {
+        var core = LfoRenderCore()
+        let bend = LfoParamTable.params[2].firstIndex { $0.id == "tp7.pitchbend" }!
+        core.set(LfoParamAddress.device, 2)
+        for s in 1..<LfoKernel.capacity { core.set(LfoParamAddress.slot(s, LfoParamAddress.Slot.on), 0) }
+        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.track), 1)
+        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.paramTP7), Float(bend))
+        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.center), 49)
+        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.depth), 40)
+        var bends = 0
+        let beatsPerBuffer = 512.0 / 48_000 * 120 / 60
+        for i in 0..<300 {
+            let t = LfoHostTiming(playing: true, beat: Double(i) * beatsPerBuffer, tempo: 120, sampleRate: 48_000, frames: 512)
+            core.render(sampleTime: Int64(i * 512), timing: t, events: nil)
+            bends += (0..<core.outCount).filter { core.out[$0].status & 0xF0 == 0xE0 }.count
+        }
+        XCTAssertGreaterThan(bends, 20)
+    }
+}

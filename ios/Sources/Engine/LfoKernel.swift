@@ -126,7 +126,11 @@ enum LfoOutput: Equatable {
     /// `.none` for anything a plug-in must not drive: tempo (the host owns it), transport ops
     /// (an LFO toggling play or record on someone's device), relative encoders (they drift), and
     /// parameters that do not exist on this track.
-    static func compile(spec: ParamSpec, track: Int, profile: DeviceProfile) -> LfoOutput {
+    static func compile(spec: ParamSpec, track requested: Int, profile: DeviceProfile) -> LfoOutput {
+        // A master-only parameter (the TP-7's pitch bend, the TX-6's fx buses) has no per-track binding: it drives
+        // the master whatever track the slot says, as the app does (it switches the master on for such a
+        // parameter). Without this it was silently dead on any other track.
+        let track = spec.isMasterOnly ? 0 : requested
         guard spec.lfoTargetable, track >= 0, track <= profile.trackCount else { return .none }
         if track > 0, let tracks = spec.availableTracks, !tracks.contains(track) { return .none }
         guard let binding = profile.binding(spec, track: track) else { return .none }
