@@ -449,3 +449,164 @@ final class LfoRenderCoreTests: XCTestCase {
         XCTAssertEqual(Set(LfoParamTable.devices.map(\.id)), Set(DeviceRegistry.all.map(\.id)))
     }
 }
+
+// MARK: - Host-neutral events
+
+/// `render(sampleTime:timing:inEvents:count:)` is what a host other than an Audio Unit calls (the
+/// Ableton VST3, notes/PLANS.md). The Audio Unit's `AURenderEvent` path now converts into it, so
+/// these tests pin the two paths to identical output, and every existing Audio Unit test above
+/// keeps covering the shared body.
+final class LfoRenderCoreNeutralEventsTests: XCTestCase {
+
+    private let beatsPerBuffer = 512.0 / 48_000 * 130 / 60
+
+    private func timing(_ beat: Double, frames: Int = 512) -> LfoHostTiming {
+        LfoHostTiming(playing: true, beat: beat, tempo: 130, sampleRate: 48_000, frames: frames)
+    }
+
+    private func outs(_ core: borrowing LfoRenderCore) -> [LfoOutEvent] {
+        (0..<core.outCount).map { core.out[$0] }
+    }
+
+    /// A parameter change through either path reaches the same value and the same wire bytes.
+    func testParameterEventMatchesTheAudioUnitPath() {
+        var au = LfoRenderCore()
+        var neutral = LfoRenderCore()
+        let centre = LfoParamAddress.slot(0, LfoParamAddress.Slot.center)
+        for i in 0..<12 {
+            let t = timing(Double(i) * beatsPerBuffer)
+            if i == 1 {
+                var ev = AURenderEvent(parameter: AUParameterEvent(
+                    next: nil, eventSampleTime: 512, eventType: .parameter, reserved: (0, 0, 0),
+                    rampDurationSampleFrames: 0, parameterAddress: centre, value: 20))
+                withUnsafePointer(to: &ev) { au.render(sampleTime: 512, timing: t, events: $0) }
+                let n = [LfoInEvent.parameter(centre, 20)]
+                n.withUnsafeBufferPointer { neutral.render(sampleTime: 512, timing: t, inEvents: $0.baseAddress, count: 1) }
+            } else {
+                au.render(sampleTime: Int64(i * 512), timing: t, events: nil)
+                neutral.render(sampleTime: Int64(i * 512), timing: t, inEvents: nil, count: 0)
+            }
+            XCTAssertEqual(outs(neutral), outs(au), "buffer \(i)")
+        }
+        XCTAssertEqual(neutral.value(centre), 20)
+        XCTAssertEqual(au.value(centre), 20)
+    }
+
+    /// Notes pass through, merged with the LFO messages in time order, exactly as for the Audio Unit.
+    func testMidiPassThroughMatchesTheAudioUnitPath() {
+        var au = LfoRenderCore()
+        var noteOff = AURenderEvent(MIDI: AUMIDIEvent(next: nil, eventSampleTime: 47_000, eventType: .MIDI,
+                                                     reserved: 0, length: 3, cable: 0, data: (0x80, 60, 0)))
+        withUnsafeMutablePointer(to: &noteOff) { off in
+            var noteOn = AURenderEvent(MIDI: AUMIDIEvent(next: off, eventSampleTime: 10, eventType: .MIDI,
+                                                        reserved: 0, length: 3, cable: 0, data: (0x90, 60, 100)))
+            withUnsafePointer(to: &noteOn) { au.render(sampleTime: 0, timing: timing(0, frames: 48_000), events: $0) }
+        }
+
+        var neutral = LfoRenderCore()
+        let events = [LfoInEvent.midi(at: 10, length: 3, 0x90, 60, 100),
+                      LfoInEvent.midi(at: 47_000, length: 3, 0x80, 60, 0)]
+        events.withUnsafeBufferPointer {
+            neutral.render(sampleTime: 0, timing: timing(0, frames: 48_000), inEvents: $0.baseAddress, count: 2)
+        }
+        let sent = outs(neutral)
+        XCTAssertEqual(sent, outs(au))
+        XCTAssertEqual(sent.map(\.sampleTime), sent.map(\.sampleTime).sorted())
+        XCTAssertTrue(sent.contains { $0.status == 0x90 && $0.sampleTime == 10 })
+        XCTAssertTrue(sent.contains { $0.status == 0x80 && $0.sampleTime == 47_000 })
+        XCTAssertGreaterThan(sent.filter { $0.status == 0xB0 }.count, 30)
+    }
+
+    /// Parameter and MIDI events interleaved in one list: the parameter takes effect, the MIDI passes through.
+    func testMixedEventsInOneList() {
+        var core = LfoRenderCore()
+        let on = LfoParamAddress.slot(0, LfoParamAddress.Slot.on)
+        let events = [LfoInEvent.midi(at: 5, length: 3, 0x90, 64, 80),
+                      LfoInEvent.parameter(on, 0),
+                      LfoInEvent.midi(at: 9, length: 3, 0x80, 64, 0)]
+        events.withUnsafeBufferPointer {
+            core.render(sampleTime: 0, timing: timing(0), inEvents: $0.baseAddress, count: 3)
+        }
+        let sent = outs(core)
+        XCTAssertEqual(core.value(on), 0)
+        XCTAssertEqual(sent.filter { $0.status & 0xF0 != 0xB0 }.map(\.sampleTime), [5, 9])
+        XCTAssertTrue(sent.allSatisfy { $0.data1 != 46 }, "slot 1 is off: nothing on CC 46")
+    }
+
+    /// A note-on in the neutral list starts an on-note one-shot, as through the Audio Unit.
+    func testNoteOnTriggersOnNoteSlots() {
+        var core = LfoRenderCore()
+        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.mode), Float(LfoSlot.oneShotOnNote))
+        for i in 0..<100 {
+            core.render(sampleTime: Int64(i * 512), timing: timing(Double(i) * beatsPerBuffer), inEvents: nil, count: 0)
+            XCTAssertFalse(outs(core).contains { $0.data1 == 46 }, "buffer \(i): silent before the note")
+        }
+        var cc46 = 0
+        let note = [LfoInEvent.midi(at: 100 * 512, length: 3, 0x90, 60, 90)]
+        note.withUnsafeBufferPointer {
+            core.render(sampleTime: 100 * 512, timing: timing(100 * beatsPerBuffer), inEvents: $0.baseAddress, count: 1)
+        }
+        cc46 += outs(core).filter { $0.data1 == 46 }.count
+        for i in 101..<200 {
+            core.render(sampleTime: Int64(i * 512), timing: timing(Double(i) * beatsPerBuffer), inEvents: nil, count: 0)
+            cc46 += outs(core).filter { $0.data1 == 46 }.count
+        }
+        XCTAssertGreaterThan(cc46, 10)
+    }
+
+    /// A note-off (or a note-on with velocity 0) is not a trigger.
+    func testNoteOffAndZeroVelocityDoNotTrigger() {
+        var core = LfoRenderCore()
+        core.set(LfoParamAddress.slot(0, LfoParamAddress.Slot.mode), Float(LfoSlot.oneShotOnNote))
+        let events = [LfoInEvent.midi(at: 0, length: 3, 0x80, 60, 64), LfoInEvent.midi(at: 1, length: 3, 0x90, 60, 0)]
+        var cc46 = 0
+        for i in 0..<100 {
+            if i == 0 {
+                events.withUnsafeBufferPointer {
+                    core.render(sampleTime: 0, timing: timing(0), inEvents: $0.baseAddress, count: 2)
+                }
+            } else {
+                core.render(sampleTime: Int64(i * 512), timing: timing(Double(i) * beatsPerBuffer), inEvents: nil, count: 0)
+            }
+            cc46 += outs(core).filter { $0.data1 == 46 }.count
+        }
+        XCTAssertEqual(cc46, 0)
+    }
+
+    /// A nil list, or a count that cannot be right, renders as an empty buffer rather than reading
+    /// through a bad pointer.
+    func testNilOrNegativeCountIsAnEmptyList() {
+        var core = LfoRenderCore()
+        core.render(sampleTime: 0, timing: timing(0), inEvents: nil, count: 7)
+        XCTAssertTrue(outs(core).allSatisfy { $0.status == 0xB0 })
+        let one = [LfoInEvent.midi(at: 0, length: 3, 0x90, 60, 90)]
+        one.withUnsafeBufferPointer {
+            core.render(sampleTime: 512, timing: timing(beatsPerBuffer), inEvents: $0.baseAddress, count: -3)
+        }
+        XCTAssertFalse(outs(core).contains { $0.status == 0x90 })
+    }
+
+    /// A message longer than three bytes (SysEx) is passed on as its first three, as the Audio Unit path always did.
+    func testLengthIsCappedAtThree() {
+        XCTAssertEqual(LfoInEvent.midi(at: 0, length: 9, 0xF0, 1, 2).length, 3)
+        XCTAssertEqual(LfoInEvent.midi(at: 0, length: 2, 0xC0, 5, 0).length, 2)
+        XCTAssertEqual(LfoInEvent.midi(at: 0, length: -1, 0xC0, 5, 0).length, 0)
+    }
+
+    /// More host events than the Audio Unit path has room for are counted, never allocated for.
+    func testAudioUnitPathCountsEventsItHasNoRoomFor() {
+        let extra = 5
+        let total = LfoRenderCore.inCapacity + extra
+        let events = UnsafeMutablePointer<AURenderEvent>.allocate(capacity: total)
+        defer { events.deallocate() }
+        for i in 0..<total {
+            let next: UnsafeMutablePointer<AURenderEvent>? = i + 1 < total ? events + i + 1 : nil
+            (events + i).initialize(to: AURenderEvent(MIDI: AUMIDIEvent(
+                next: next, eventSampleTime: AUEventSampleTime(i), eventType: .MIDI, reserved: 0,
+                length: 3, cable: 0, data: (0xB0, 1, 2))))
+        }
+        var core = LfoRenderCore()
+        core.render(sampleTime: 0, timing: timing(0), events: UnsafePointer(events))
+        XCTAssertEqual(core.inDropped, extra)
+    }
+}

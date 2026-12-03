@@ -36,6 +36,7 @@ Build new features in `ios/` first. Treat `src/` as a reference for protocol/alg
   - `DeviceProfile.swift` — the device abstraction: `ParamSpec`, `ChannelRule`, `ValueEncoding`, `TransportMap`, `DeviceCapabilities`, `DeviceRegistry`
   - `DeviceProfiles.swift` — the OP-1 / TX-6 / TP-7 profile literals (all CC numbers live here and nowhere else)
   - `LfoKernel.swift` — the real-time LFO kernel and render core used by the Audio Unit (and its parity tests); the app itself still runs `AutomationEngine`
+    - `LfoRenderCore.render` has two entry points over one body: `events:` takes the Audio Unit's `AURenderEvent` list (converted into a fixed buffer of `LfoInEvent`s), `inEvents:count:` takes `LfoInEvent`s directly, for a host that is not an Audio Unit (the planned Ableton VST3, `notes/PLANS.md`). `LfoRenderCoreNeutralEventsTests` pins the two to identical output.
   - `LfoParamNames.swift` — the plug-in's parameter names, value strings and factory presets
 - `UI/` — SwiftUI views, one file per major control: `TrackStripView`, `PanKnobView`, `VolumeFaderView`, `TransportView`, `LFOPanelView`, `WaveformView`, `SplashScreenView`, plus `Theme.swift` for shared colors/styles, `AppRootView` (the window's root, shared by the iOS and Mac apps) and `Platform.swift` (the few UIKit/AppKit names, under one name for both; put new iOS-only calls behind it or `#if os(iOS)`, since the Mac app compiles these files too)
 - `ios/UITests/` — XCUITest target
