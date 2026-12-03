@@ -714,8 +714,20 @@ with the channels intact?
         routed path is late. Fine for CC automation to a hardware device; if exact alignment with
         Live's own audio ever matters, the plug-in needs an offset setting (it cannot read the
         host's output latency).
-      - Not done: other buffer sizes (the timestamped path should not depend on them: the next
-        run should show the same offset tracking the output latency); the real OP-1 over USB
+      - **Other buffer sizes (same project, 120 bpm, 48 kHz):**
+
+        | Buffer | Output latency shown | "now" path sd | timestamped sd | timestamped vs Live-routed |
+        |---|---|---|---|---|
+        | 128 | 4.92 ms | 0.92 ms | 0.13 ms | 3.67 ms early |
+        | 512 | 12.9 ms | 4.81 ms | 0.04 ms | 11.6 ms early |
+        | 1024 | not read (about 23.5 by the pattern) | 7.45 ms | 0.05 ms | 22.2 ms early |
+
+        The timestamped path is steady at every size (sd 0.13 ms or better, no skipped 16th). The
+        "now" path gets worse with the buffer. The gap to Live's routed MIDI is the output latency
+        less about 1.3 ms, at all three sizes, which confirms it is Live's latency compensation
+        and not a cost of the direct send. (A first 128 run read nothing: the wrong project was
+        loaded.)
+      - Not done: the real OP-1 over USB
         (IAC was the receiver, so the USB driver's own delay is not in these numbers); loop,
         tempo changes and a stop mid-run.
 - [ ] E5 🙋 Decide. What the results leave:
