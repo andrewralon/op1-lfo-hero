@@ -875,6 +875,20 @@ hundred lines of C++ plus a few hundred of Swift glue.
         the preset in both the processor and the controller from the same table.
       - Not done: any panel (V4), the port picker and hot-plug (V3; the port is still looked up once),
         `Live` trial of parameters, presets, save and reopen, and notes through the plug-in (V5).
+      - **First look in Live 12.2.7 (2026-12-03):** the engine ran from the plug-in's default state
+        (the "screenshot" preset's three LFOs) and changed the OP-1's parameters (user: "pass").
+        **Automation is not reachable yet**: the track's automation Control chooser lists only
+        "Device On". Per Ableton's manual
+        ([Using Plug-Ins](https://www.ableton.com/en/live-manual/12/using-plug-ins/)), Live shows up to 64
+        of a plug-in's parameters as sliders and, above that, opens an **empty panel that the user
+        fills by "Configure"-ing**, i.e. by touching controls in the plug-in's own window; the
+        automation chooser lists only what is configured. This plug-in publishes **96**, and has no
+        window yet, so there is nothing to touch. **Consequence for V4:** the panel is not just
+        polish, it is how Live users reach automation. Every edit in it must go through the
+        controller's `beginEdit` / `performEdit` / `endEdit`, or Live neither configures nor records
+        it (the AU panel's `.touch` / `.release` events are the same idea). Worth checking whether to
+        publish fewer than 65 parameters to Live (for example by leaving the three per-device param
+        menus as one visible menu), which would fill the panel automatically.
 - [ ] V3 🤖 **MIDI output:** find the port from the device profile's name tokens; a port picker
       saved in the state; hot-plug (unplugging leaves stale endpoints, see `tools/midi/README.md`);
       every send timestamped (now + the event's sample offset, as in E8); on stop, the existing
