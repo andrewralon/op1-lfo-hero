@@ -139,10 +139,13 @@ final class LfoPanelModel: ObservableObject {
     func slot(_ s: Int) -> LfoSlotSummary {
         let a = { LfoParamAddress.slot(s, $0) }
         let waves = LfoWave.allCases
+        let param = index(a(F.param(forDevice: device)))
+        // A master-only parameter drives the master whatever the track says (`LfoOutput.compile`): show that.
+        let masterOnly = LfoParamTable.params[device].indices.contains(param) && LfoParamTable.params[device][param].isMasterOnly
         return LfoSlotSummary(
             on: flag(a(F.on)),
-            track: index(a(F.track)),
-            param: index(a(F.param(forDevice: device))),
+            track: masterOnly ? 0 : index(a(F.track)),
+            param: param,
             wave: waves[min(max(index(a(F.wave)), 0), waves.count - 1)],
             rateIndex: min(max(index(a(F.rate)) + 1, 1), 25),
             center: index(a(F.center)),
@@ -172,6 +175,26 @@ final class LfoPanelModel: ObservableObject {
     }
 
     func slotAddress(_ field: UInt64) -> UInt64 { LfoParamAddress.slot(selected, field) }
+
+    /// Whether the slot's parameter exists on track `t` (0 = master): a master-only one only on the master, a
+    /// track-only one on no master, the TP-7's inputs on 1-3. As the app's track buttons.
+    func trackEnabled(_ t: Int, for s: LfoSlotSummary) -> Bool {
+        let list = LfoParamTable.params[device]
+        return list.indices.contains(s.param) ? list[s.param].isAvailable(onTrack: t) : true
+    }
+
+    /// Picks a parameter for the selected slot, and moves the slot to a track it exists on if it is not on one.
+    func chooseParam(_ index: Int) {
+        let before = slot(selected)
+        choose(slotAddress(F.param(forDevice: device)), index)
+        let list = LfoParamTable.params[device]
+        guard list.indices.contains(index), !list[index].isAvailable(onTrack: before.track) else { return }
+        let spec = list[index]
+        let order = spec.isMasterOnly ? [0] : Array(1...max(1, profile.trackCount)) + [0]
+        if let t = order.first(where: { spec.isAvailable(onTrack: $0) }) {
+            choose(slotAddress(F.track), t)
+        }
+    }
 }
 
 /// One slot's settings, decoded from its parameters.
@@ -626,7 +649,8 @@ private struct SlotEditor: View {
                     HStack(spacing: m.gap * 0.5) {
                         ForEach(0...model.profile.trackCount, id: \.self) { t in
                             // As in the app: click the track again to invert, once more to undo.
-                            TrackButton(track: t, selected: s.track == t, inverted: s.track == t && s.inverted) {
+                            TrackButton(track: t, selected: s.track == t, inverted: s.track == t && s.inverted,
+                                        enabled: model.trackEnabled(t, for: s)) {
                                 if s.track == t {
                                     model.choose(model.slotAddress(F.invert), s.inverted ? 0 : 1)
                                 } else {
@@ -641,7 +665,7 @@ private struct SlotEditor: View {
                 GridRow {
                     label("param")
                     MenuField(options: LfoParamNames.params(device: model.device), selection: s.param) {
-                        model.choose(model.slotAddress(F.param(forDevice: model.device)), $0)
+                        model.chooseParam($0)
                     }
                     label("wave")
                     MenuField(options: LfoParamNames.waves, selection: LfoWave.allCases.firstIndex(of: s.wave) ?? 0) {
@@ -853,6 +877,8 @@ private struct TrackButton: View {
     let track: Int
     let selected: Bool
     let inverted: Bool
+    /// False when the slot's parameter does not exist on this track: dimmed and inert, as in the app.
+    var enabled: Bool = true
     let action: () -> Void
     @Environment(\.panelMetrics) private var m
 
@@ -868,6 +894,8 @@ private struct TrackButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(ImmediateButtonStyle())
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.3)
         .accessibilityLabel(track == 0 ? "master" : "track \(track)")
         .accessibilityValue(selected ? (inverted ? "inverted" : "on") : "off")
     }

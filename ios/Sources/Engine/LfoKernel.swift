@@ -126,7 +126,11 @@ enum LfoOutput: Equatable {
     /// `.none` for anything a plug-in must not drive: tempo (the host owns it), transport ops
     /// (an LFO toggling play or record on someone's device), relative encoders (they drift), and
     /// parameters that do not exist on this track.
-    static func compile(spec: ParamSpec, track: Int, profile: DeviceProfile) -> LfoOutput {
+    static func compile(spec: ParamSpec, track requested: Int, profile: DeviceProfile) -> LfoOutput {
+        // A master-only parameter (the TP-7's pitch bend, the TX-6's fx buses) has no per-track binding: it drives
+        // the master whatever track the slot says, as the app does (it switches the master on for such a
+        // parameter). Without this it was silently dead on any other track.
+        let track = spec.isMasterOnly ? 0 : requested
         guard spec.lfoTargetable, track >= 0, track <= profile.trackCount else { return .none }
         if track > 0, let tracks = spec.availableTracks, !tracks.contains(track) { return .none }
         guard let binding = profile.binding(spec, track: track) else { return .none }
@@ -888,7 +892,7 @@ enum LfoParamDefaults {
         case LfoParamAddress.clockRatio:  return Float(LfoClockSettings.defaultRatioIndex)   // × 1
         case LfoParamAddress.fixedBpm:    return 120
         case LfoParamAddress.whenStopped: return 0          // silent
-        case LfoParamAddress.onStop:      return 0          // hold
+        case LfoParamAddress.onStop:      return 1          // reset: each parameter's neutral value, else the LFO's centre
         case LfoParamAddress.fixedBeats:  return 4          // 4/4
         case LfoParamAddress.fixedUnit:   return 1
         default: break
@@ -901,16 +905,17 @@ enum LfoParamDefaults {
         let field = rel % LfoParamAddress.slotStride
         let op1 = LfoParamTable.params[0]
         let index = { (id: String) in Float(op1.firstIndex { $0.id == id } ?? 0) }
-        // (on, param, center, depth, invert) per slot; the rest share track 1, sine, rate "2".
+        // (on, param, center, depth, invert) per slot; the rest share track 1, sine, rate "2". An untouched slot is
+        // centred on 49: the middle of the 0-99 display (CC 64, flat on the OP-1's own scale, shows as 49).
         let preset: [(Float, Float, Float, Float, Float)] = [
             (1, index("par 1"), 84, 15, 0),   // 84 + 15 = 99: the top of the range, never past it
             (1, index("par 3"), 84, 15, 1),
             (1, index("par 2"), 35, 20, 1),
-            (0, index("par 4"), 50, 20, 0),
-            (0, index("fx 1"), 50, 20, 0),
-            (0, index("fx 2"), 50, 20, 0),
-            (0, index("fx 3"), 50, 20, 0),
-            (0, index("fx 4"), 50, 20, 0),
+            (0, index("par 4"), 49, 20, 0),
+            (0, index("fx 1"), 49, 20, 0),
+            (0, index("fx 2"), 49, 20, 0),
+            (0, index("fx 3"), 49, 20, 0),
+            (0, index("fx 4"), 49, 20, 0),
         ]
         let p = preset[min(slot, preset.count - 1)]
         switch field {
