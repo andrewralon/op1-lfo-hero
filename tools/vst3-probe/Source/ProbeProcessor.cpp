@@ -5,14 +5,7 @@
 // being routed internally from track to track".)
 //
 // (Tests E2-E7, in git history: a once-a-second probe on channels 1-4. The current build is the E8 timing test below.)
-// 0-9). Each channel has its own CC number *and* its own value band, so a monitor shows at a
-// glance whether channels survived (channel stays 1-4) or collapsed (all one channel).
-// It makes no sound and ignores the transport on purpose: the first test is routing, not sync.
-//
-// Second test (PLANS.md E6): the plug-in also opens a hardware/virtual MIDI output itself (the
-// first port whose name contains "IAC") and sends CC 40+ch = ch*25 + step on channels 1-4
-// straight to it, bypassing Live's routing. If those arrive on channels 1-4 while the CCs that
-// went through Live (21-24) collapse, the plug-in can reach every channel by owning its output.
+// It makes no sound.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <CoreMIDI/CoreMIDI.h>
 #include <mach/mach_time.h>
