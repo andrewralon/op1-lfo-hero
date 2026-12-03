@@ -6,6 +6,7 @@ testing records what was *assumed* — not what the code does.
 | plan | status |
 |---|---|
 | op1 lfo hero as an Audio Unit (AUv3 MIDI effect), **release 1.2.0** | 🟡 **in progress**: 1.2.0 ships four things in one App Store record: the iOS app, the iOS plug-in, the Mac app (new: the full app) and the Mac plug-in (✅ passed in Logic 2026-12-01). See the tracker at the top of the plan |
+| op1 lfo hero in Ableton Live (VST3 / Max for Live) | 🟡 **researched 2026-12-02**: the Audio Unit cannot work in Live; a VST3 MIDI-out experiment is next (E1-E5 below) |
 | OP-1 tape level, master EQ, sustain, pitch bend | 🟢 **built** (2026-10-23) — unit-tested, all four measured on an OP-1 from a Mac; not yet driven from the app on the iPad (`HARDWARE_CHECKLIST.md`) |
 | TX-6 FX I / FX II transport buttons | 🟡 **deferred** — not built; open questions below |
 | Volume digits clipped in landscape | ✅ **shipped** |
@@ -589,6 +590,67 @@ the SwiftUI views. What needs Mac work:
    and what it will do next for each outcome.
 3. Decisions D1–D6 stand on their defaults until you change them. D1 must be settled before the
    first TestFlight build.
+
+---
+
+# op1 lfo hero in Ableton Live
+
+> 🟡 **Researched 2026-12-02; experiment not run yet.** Branch for the experiment:
+> `feature/ableton-vst3-experiment`, in the worktree `~/Repos/op1-lfo-hero-vst3`. Nothing here
+> changes the shipped Audio Unit or the frozen codes in CLAUDE.md.
+
+## Finding: the Audio Unit cannot run in Live
+
+Tested on Live 12.2.5 on this Mac, with the Mac plug-in registered (`auval` passes, Logic loads
+it):
+
+- Live's own plug-in index
+  (`~/Library/Application Support/Ableton/Live Database/Live-files-*.db`, table `files`, column
+  `device_id`) holds **27 `au:audiofx` and 6 `au:instr`** devices and **no MIDI-effect type at
+  all**. `auval -a` on the same Mac lists 27 `aufx`, 6 `aumu` and 2 `aumi`. Both `aumi` components
+  (ours and moForte GeoShred's) are missing; GeoShred appears only through its `aumu` entry.
+- "Use Audio Units v2" and "v3" both on, plus an Option-click full rescan: no change. This is not
+  a signing or build problem.
+- Ableton's own article says it outright: *"the Audio Unit (AU) plug-in standard does not support
+  a direct MIDI out"* (help.ableton.com, "Accessing the MIDI output of a VST plug-in", "Live
+  Versions: All", updated 2026-11-09). So declaring a second `aumu` component, as GeoShred does,
+  would make Live list the plug-in but give its CCs nowhere to go. Not worth building.
+- Live 12.4.16 (current) and the Live 13 beta show no change in the release notes; the notes
+  speak of "plug-ins and Max for Live MIDI effects" as separate things. Updating Live is not
+  expected to help.
+
+## What is left for Ableton users
+
+| Route | Reaches the OP-1? | Cost | Open question |
+|---|---|---|---|
+| **Max for Live MIDI device** (`.amxd`) | yes: a MIDI effect slot, `ctlout` | full rewrite of the LFO and the device tables in Max; buyers need Live Suite, or Standard plus the Max for Live add-on | timing at fast LFO rates |
+| **VST3 instrument that emits MIDI** | yes, per Ableton's article: a second MIDI track takes "MIDI From" the plug-in's track (lower chooser: the plug-in), and its "MIDI To" is the device | C++ (JUCE): the kernel and device tables are rewritten, the panel redone; a second codebase | **Live merges all channels to one when routing track to track.** The OP-1's tracks are MIDI channels, so per-track CCs may collapse. The article says nothing about the hop to a hardware port |
+| **The Mac app as the sender** (no plug-in) | yes: Live sends MIDI clock over an IAC bus, the app follows it as slave and drives the device | none | follows the clock, not the playhead; the A5 "two senders" warning applies |
+
+Recommendation: run the VST3 experiment first. It is small, and it answers the one question that
+decides between the VST3 and the Max for Live route. Ask an Ableton user to try the third row in
+parallel; it needs no code.
+
+## The experiment (E1-E5)
+
+Goal: does a VST3 *instrument* put CCs on several MIDI channels out of Live to a hardware port,
+with the channels intact?
+
+- [x] E1 🤖 Finding written up (2026-12-02), on `feature/mac-universal-purchase`: it is the only
+      line that carries the Audio Unit plan.
+- [ ] E2 🤖 A throwaway JUCE VST3 *instrument*, in `tools/vst3-probe/` on the experiment branch,
+      that sends one CC (value stepping 0-127) on each of channels 1-4 once a second while the
+      transport runs, with no audio. Built with CMake; installed to `~/Library/Audio/Plug-Ins/VST3`.
+- [ ] E3 🙋 In Live: Settings → Plug-Ins → VST3 system folders on, Rescan; load the probe on a
+      MIDI track; second MIDI track "MIDI From" = that track and the probe; monitor In; "MIDI To" =
+      a MIDI monitor app's port (or the OP-1), then each of Ch. 1-4 and "All Channels".
+- [ ] E4 🙋 Read the monitor. **Pass**: CCs arrive on channels 1-4 as sent (with "All Channels",
+      or per-track). **Fail**: all arrive on one channel.
+- [ ] E5 🤖 Record the result here; on pass, plan a JUCE port of the kernel (the maths is small:
+      `LfoKernel.swift`, `DeviceProfiles.swift` → JSON); on fail, plan the Max for Live device.
+
+Delete `tools/vst3-probe/` after E5 unless the port goes ahead. The probe is not a product and
+must never be shipped.
 
 ---
 
