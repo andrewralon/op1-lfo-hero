@@ -12,6 +12,7 @@ FetchContent_MakeAvailable(JUCE)
 
 juce_add_plugin(Vst3Probe
     COMPANY_NAME "andrew ralon (experiment)"
+    BUNDLE_ID com.andrewralon.op1-lfo-hero.vst3probe
     PLUGIN_MANUFACTURER_CODE Arlx   # deliberately NOT the frozen Arln of the real plug-in
     PLUGIN_CODE Prbe
     FORMATS VST3
