@@ -660,7 +660,23 @@ with the channels intact?
       The menu has Ch. 1-16 and MPE only: no "All Channels", no pass-through. This is Ableton's
       note ("Live merges all MIDI channels to one channel when being routed internally from track
       to track") plus a chooser that rewrites the channel.
-- [ ] E5 🙋 Decide. What the result leaves:
+- [x] E6 🙋 **Result: PASS.** The probe also opens the CoreMIDI destination "IAC Driver Bus 1"
+      itself (raw `MIDISend`, no JUCE `MidiOutput`) and sends CC `40+ch` on channels 1-4, next to
+      the Live-routed CC 21-24, with track 2's "MIDI To" on Ch. 2. 12 s on `anymidi`, 96 messages,
+      none lost:
+
+      | Path | CCs | Arrived on |
+      |---|---|---|
+      | through Live's routing | 21-24 | ch 2 (all four: the chooser rewrites them) |
+      | direct CoreMIDI from the plug-in | 41, 42, 43, 44 | ch 1, 2, 3, 4 (**each on its own**) |
+
+      So a VST3 that owns its output port keeps every channel, with one plug-in and no receiver
+      tracks. Still open: it was tested on IAC, not on the OP-1/TX-6/TP-7 ports; the timing was not
+      measured (JUCE forum reports about 11 ms extra and trouble when Live has also enabled the
+      port: leave the device's "Track" output switch **off** in Live's MIDI Ports, or Live and the
+      plug-in both write to it); the plug-in must find the right port itself (a port picker in the
+      panel); and the probe ignores the transport, so the LFO clock from the host is untested.
+- [ ] E5 🙋 Decide. E6 makes the first option below the one to beat. What the result leaves:
       - **One VST3 instance per OP-1 track, each with its own receiver track** (Ch. 1-4 fixed in
         that track's "MIDI To"): works in principle, untested beyond this probe. Eight tracks to
         set up for four OP-1 tracks, and the master needs a fifth pair. A heavy setup to ask of
