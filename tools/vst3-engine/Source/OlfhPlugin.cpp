@@ -758,9 +758,9 @@ bool DeinitModule() { return true; }
 
 BEGIN_FACTORY_DEF("andrew ralon", "", "")
     DEF_CLASS2(INLINE_UID_FROM_FUID(kProcessorUID), PClassInfo::kManyInstances, kVstAudioEffectClass,
-               "op1 lfo hero", Vst::kDistributable, Vst::PlugType::kInstrumentSynth, "0.0.2",
+               "op1 lfo hero", Vst::kDistributable, Vst::PlugType::kInstrumentSynth, "1.2.0",
                kVstVersionString, OlfhProcessor::createInstance)
     DEF_CLASS2(INLINE_UID_FROM_FUID(kControllerUID), PClassInfo::kManyInstances, kVstComponentControllerClass,
-               "op1 lfo hero controller", 0, "", "0.0.2", kVstVersionString,
+               "op1 lfo hero controller", 0, "", "1.2.0", kVstVersionString,
                OlfhController::createInstance)
 END_FACTORY

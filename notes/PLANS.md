@@ -962,11 +962,23 @@ hundred lines of C++ plus a few hundred of Swift glue.
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.
-- [ ] V6 🤖/🙋 **Package:** arm64 + x86_64, Developer ID signing and notarization (the Apple
+- [~] V6 🤖/🙋 **Package** (the build and the signed disk image work; notarization and the docs page are open): arm64 + x86_64, Developer ID signing and notarization (the Apple
       Developer membership you have covers it), installer or DMG, install to
       `/Library/Audio/Plug-Ins/VST3`, uninstall, a "Live setup" page in the docs. **Not
       distributable through the Mac App Store** (it cannot install into the plug-in folders), so
       it is a separate download, not part of the App Store record.
+      **V6 so far** (`tools/vst3-engine/package.sh`, `dist/install.txt`): the bundle is now **"op1 lfo hero.vst3"**,
+      identifier `com.andrewralon.op1-lfo-hero.vst3` (**freezes at the first release**, with the class ids),
+      version **1.2.0** (the apps' version), copyright "© 2026 andrew ralon". The script builds the engine
+      library and the VST3 (universal arm64 + x86_64), runs Steinberg's validator (47/47), signs the bundle with the
+      **Developer ID Application** identity and the hardened runtime (found in the keychain), and makes a 1.0 MB
+      disk image (`op1-lfo-hero-1.2.0-vst3.dmg`) with the bundle, a shortcut to `/Library/Audio/Plug-Ins/VST3`
+      and a read-me. Checked: the image's signature, the bundle inside verifies, `spctl` says "Unnotarized
+      Developer ID" (expected). **No pkg:** the keychain has no "Developer ID Installer" identity, and an image
+      needs none. **Notarization not run** (it sends the file to Apple): the script does it, and staples, when given
+      a notarytool profile or the App Store Connect key variables fastlane already uses. **Open:** the "Live
+      setup" page for the docs; an uninstall note; whether the image should install to the user or the system
+      folder (it offers the system folder, which asks for a password; the user folder needs none).
 - [ ] V7 🙋 **Decide how it is released:** free or paid, where it is sold (merchant-of-record
       options were researched in this thread), the name, and support.
 
