@@ -18,7 +18,7 @@ juce_add_plugin(Vst3Probe
     FORMATS VST3
     PRODUCT_NAME "op1 lfo hero VST3 probe"
     IS_SYNTH TRUE                   # an instrument: Live gives a VST *instrument* a MIDI-out path
-    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_INPUT TRUE            # Live rejects a VST3 instrument with no event input bus
     NEEDS_MIDI_OUTPUT TRUE
     IS_MIDI_EFFECT FALSE
     COPY_PLUGIN_AFTER_BUILD TRUE)   # to ~/Library/Audio/Plug-Ins/VST3
