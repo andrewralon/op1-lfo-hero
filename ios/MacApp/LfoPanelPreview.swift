@@ -57,7 +57,7 @@ final class LfoPreviewSource: LfoPanelSource {
     }
     func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
     var panelStatus: LfoPanelStatus {
-        LfoPanelStatus(alert: snapshot().running ? nil : "stopped: press play in your host",
+        LfoPanelStatus(alert: snapshot().running ? nil : "stopped",
                        detail: "preview (no midi out)")
     }
 }

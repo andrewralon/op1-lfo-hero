@@ -138,7 +138,7 @@ enum LfoFactoryPresets {
     static let all: [Preset] = [
         // The three LFOs of the reference screen the plug-in was built against (which ran at
         // 130 bpm × 2/3; the preset follows the project instead).
-        Preset(name: "screenshot", slots: [
+        Preset(name: "pulse flute-peggios", slots: [
             Slot(param: "par 1", track: 1, rate: 7, center: 84, depth: 15),
             Slot(param: "par 3", track: 1, rate: 7, center: 84, depth: 15, invert: true),
             Slot(param: "par 2", track: 1, rate: 7, center: 35, depth: 20, invert: true),

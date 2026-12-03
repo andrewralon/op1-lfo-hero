@@ -337,7 +337,7 @@ extension OP1LFOHeroAudioUnit: LfoPanelSource {
             // A host with no transport never "plays": only free-run moves the LFOs there.
             alert = h.renders > 0 && !h.hasTransport
                 ? "no transport: set when stopped to free-run"
-                : "stopped: press play in your host"
+                : "stopped"
         }
         // The host has not called render yet, so there is no MIDI out to report. The tempo and
         // time signature are in the header; only whether anything can reach the device is here

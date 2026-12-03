@@ -46,7 +46,7 @@ struct LfoPanelMenu: Equatable {
 }
 
 struct LfoPanelStatus {
-    /// Shown first and brighter, e.g. "stopped: press play in your host". nil while running.
+    /// Shown first and brighter, e.g. "stopped". nil while running.
     var alert: String?
     var detail: String
 
