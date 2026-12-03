@@ -17,6 +17,7 @@
 #include <mach/mach_time.h>
 #include <cstdlib>
 #include <cstring>
+#include <os/log.h>
 
 extern "C" {
 #include "olfh.h"
@@ -116,10 +117,14 @@ public:
             olfh_set(engine, 100 + 6, 40);   // depth
             const char* want = std::getenv("OLFH_PORT");
             out = new DirectOut(want != nullptr ? want : "OP-1");
+            mirror = new DirectOut("IAC");   // a second copy, so a monitor on the IAC bus sees what is sent
+            os_log(OS_LOG_DEFAULT, "olfh: active; port %{public}s found=%d, mirror found=%d",
+                   want != nullptr ? want : "OP-1", (int) out->ok(), (int) mirror->ok());
         }
         else if (!state && engine != nullptr)
         {
             delete out; out = nullptr;
+            delete mirror; mirror = nullptr;
             olfh_destroy(engine); engine = nullptr;
         }
         return AudioEffect::setActive(state);
@@ -154,18 +159,32 @@ public:
         olfh_render(engine, sampleCounter, playing, beat, tempo, sampleRate, data.numSamples,
                     beatsPerBar, meterBeat, barStart);
 
-        if (out != nullptr && out->ok())
+        const int32_t produced = olfh_out_count(engine);
+        if (out != nullptr || mirror != nullptr)
         {
             const uint64_t now = mach_absolute_time();
-            for (int32_t i = 0, n = olfh_out_count(engine); i < n; ++i)
+            for (int32_t i = 0; i < produced; ++i)
             {
                 int64_t e[4];
                 olfh_out_get(engine, i, e);
                 int64_t offset = e[0] - sampleCounter;
                 if (offset < 0) offset = 0;
                 const double ns = 1.0e9 * (double) offset / sampleRate;
-                out->send((uint8_t) e[1], (uint8_t) e[2], (uint8_t) e[3], now + (uint64_t) (ns * out->nsToMach));
+                if (out != nullptr && out->ok())
+                    out->send((uint8_t) e[1], (uint8_t) e[2], (uint8_t) e[3], now + (uint64_t) (ns * out->nsToMach));
+                if (mirror != nullptr && mirror->ok())
+                    mirror->send((uint8_t) e[1], (uint8_t) e[2], (uint8_t) e[3], now + (uint64_t) (ns * mirror->nsToMach));
+                ++sent;
             }
+        }
+        // Once a second: what the host says and what came out.
+        blocks += 1;
+        samplesSinceLog += data.numSamples;
+        if (samplesSinceLog >= (int64_t) sampleRate)
+        {
+            samplesSinceLog = 0;
+            os_log(OS_LOG_DEFAULT, "olfh: blocks=%lld playing=%d beat=%.3f tempo=%.2f ctx=%d sent=%lld",
+                   (long long) blocks, (int) playing, beat, tempo, (int) (data.processContext != nullptr), (long long) sent);
         }
         sampleCounter += data.numSamples;
         return kResultOk;
@@ -176,6 +195,8 @@ public:
 private:
     OlfhHandle engine = nullptr;
     DirectOut* out = nullptr;
+    DirectOut* mirror = nullptr;
+    int64_t blocks = 0, sent = 0, samplesSinceLog = 0;
     double sampleRate = 44100.0;
     int64_t sampleCounter = 0;
 };

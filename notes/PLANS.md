@@ -798,11 +798,40 @@ hundred lines of C++ plus a few hundred of Swift glue.
 
 ### Steps
 
-- [ ] V0 🤖 **Spike, one to two days, and the go/no-go.** `LfoRenderCore` behind `@_cdecl`
+- [x] V0 🤖 **Spike, one to two days, and the go/no-go. PASSED 2026-12-03 (notarization not yet submitted; result below).** `LfoRenderCore` behind `@_cdecl`
       functions in a static library; a bare VST3 built on the SDK that loads it, reads the
       playhead and sends one timestamped CC to the OP-1. Pass: Steinberg's `validator` passes, Live
       loads it, the CC reaches the OP-1, **and the bundle signs and notarizes** (a Swift library
       inside a C++ bundle is the unproven part). If any of those fails, fall back to B or stop.
+      **V0 result** (`tools/vst3-engine/`, commits `6193b23` and after):
+      - The shipping engine (`LfoKernel`, `Models`, `DeviceProfile(s)`, `LfoParamNames`, unchanged,
+        not copied) compiles with the real-time checks on into a universal static library of
+        about 550 KB behind nine `@_cdecl` functions. A C++ harness drives it with no host and
+        gets the same CCs as the app (volume CC 7, pan CC 10, ...).
+      - A bare VST3 on the Steinberg SDK v3.8.1 (MIT) links it. **Steinberg's validator: 47
+        passed, 0 failed.** The bundle is universal (arm64 + x86_64), 804 KB, exports only
+        `GetPluginFactory`, `bundleEntry`, `bundleExit` (with the SDK's export list; without it
+        every Swift symbol is exported), and depends only on system libraries: the Swift
+        runtime comes from `/usr/lib/swift` on macOS 14+, nothing is bundled.
+      - It **signs with the hardened runtime** under the Developer ID Application identity and
+        the signature verifies; `spctl` says "Unnotarized Developer ID", as expected. **The
+        notarization upload has not been run** (it sends the binary to Apple); that is the one
+        part of the pass criterion still open.
+      - **In Live 12.2.7 on the OP-1 over USB-C:** it loaded (Live's log: "plugin processor
+        successfully loaded"), the host reports playing, tempo 120 and the beat advancing, and
+        the OP-1's monitor showed the generated `CONTROL 01 10 ...` pan values. A second copy
+        sent to the IAC bus arrived at about 48 CC/s. Messages are timestamped sends.
+      - **One unexplained first run:** the first build, loaded into a Live session that had
+        been open for hours, put nothing on the OP-1's monitor. After a Live restart, with the
+        same send path plus logging and an IAC mirror, it worked (the log shows the port found).
+        The first build had no logging, so the cause is not established. Suspects: the port is
+        looked up once, when the plug-in is activated, so an endpoint that appears later or goes
+        stale is never found (V3 must look it up again, and on a CoreMIDI change
+        notification); or a stale plug-in copy in the long-running Live. Treat it as a real risk
+        until V3 is done and tested by unplugging and replugging the device.
+      - Known gaps in the spike, all on the plan: no parameters, state or presets (Live logs
+        "couldn't get processor state: not implemented"), no panel, no port picker, a hard-wired
+        slot, and `render` is fed no host events (no on-note one-shots).
 - [ ] V1 🤖 **Neutral event input** on `LfoRenderCore.render`, a separate change to the *shipping*
       Audio Unit: it must pass the parity, restatement and real-time tests, `auval`, and a Logic
       check, and be mergeable without the VST3. Do it as its own PR.
