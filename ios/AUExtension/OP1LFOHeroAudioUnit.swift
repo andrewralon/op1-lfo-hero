@@ -49,6 +49,14 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
     /// about two senders on one device. Main thread only; see `PluginPresence`.
     private var presenceTimer: Timer?
 
+    // Device "auto": follow whichever device is connected (`LfoDeviceAuto`). The engine always holds the device in
+    // use; the parameter tree (what the host saves and automates) holds the one chosen by hand.
+    private let deviceLock = NSLock()
+    private var autoDevice = true       // a state from before the setting keeps its device (see fullState)
+    private var manualDevice = 0
+    private var foundMask: UInt32 = 0
+    private var deviceTimer: Timer?
+
     public override init(componentDescription: AudioComponentDescription,
                          options: AudioComponentInstantiationOptions = []) throws {
         core = .allocate(capacity: 1)
@@ -60,6 +68,23 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         busArray = AUAudioUnitBusArray(audioUnit: self, busType: .output,
                                        busses: [try AUAudioUnitBus(format: format)])
         tree = LfoParameterTree.make(core: core)
+        let baseObserver = tree.implementorValueObserver
+        let baseProvider = tree.implementorValueProvider
+        tree.implementorValueObserver = { [weak self] p, v in
+            if p.address == LfoParamAddress.device, let self {
+                self.deviceLock.lock(); self.manualDevice = Int(v.rounded()); self.deviceLock.unlock()
+                self.applyDevice()
+            } else {
+                baseObserver(p, v)
+            }
+        }
+        tree.implementorValueProvider = { [weak self] p in
+            if p.address == LfoParamAddress.device, let self { return Float(self.deviceState().manual) }
+            return baseProvider(p)
+        }
+        foundMask = LfoDeviceAuto.scan()
+        applyDevice()
+        DispatchQueue.main.async { [weak self] in self?.startDeviceScan() }
         maximumFramesToRender = 4096
         _currentPreset = presets.first   // the defaults are the "screenshot" preset
     }
@@ -67,6 +92,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
     deinit {
         // A timer is invalidated on the thread it runs on; deinit may come from anywhere.
         if let t = presenceTimer { DispatchQueue.main.async { t.invalidate() } }
+        if let t = deviceTimer { DispatchQueue.main.async { t.invalidate() } }
         host.silence?.deallocate()
         core.deinitialize(count: 1)
         core.deallocate()
@@ -82,6 +108,43 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
     }
     public override var midiOutputNames: [String] { ["op1 lfo hero"] }
     public override var supportsUserPresets: Bool { true }
+
+    // MARK: Device auto
+
+    private func deviceState() -> (auto: Bool, manual: Int, mask: UInt32) {
+        deviceLock.lock(); defer { deviceLock.unlock() }
+        return (autoDevice, manualDevice, foundMask)
+    }
+
+    /// Puts the engine on the device in use. Only a change is sent: a device change rebuilds every slot.
+    private func applyDevice() {
+        let s = deviceState()
+        let device = LfoDeviceAuto.resolve(auto: s.auto, foundMask: s.mask, manual: s.manual)
+        if Int(core.pointee.value(LfoParamAddress.device).rounded()) != device {
+            core.pointee.set(LfoParamAddress.device, Float(device))
+        }
+    }
+
+    fileprivate func setAutoDevice(_ on: Bool) {
+        deviceLock.lock(); autoDevice = on; deviceLock.unlock()
+        applyDevice()
+    }
+
+    /// Once a second, on the main thread: which devices are connected.
+    private func startDeviceScan() {
+        deviceTimer?.invalidate()
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let mask = LfoDeviceAuto.scan()
+            self.deviceLock.lock()
+            let changed = mask != self.foundMask
+            self.foundMask = mask
+            self.deviceLock.unlock()
+            if changed { self.applyDevice() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        deviceTimer = t
+    }
 
     public override func allocateRenderResources() throws {
         try super.allocateRenderResources()
@@ -209,6 +272,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         set {
             guard let preset = newValue else { _currentPreset = nil; return }
             if preset.number >= 0 {
+                setAutoDevice(false)   // the factory presets are the OP-1's: they pick the OP-1
                 for (address, value) in LfoFactoryPresets.values(preset.number) {
                     tree.parameter(withAddress: address)?.value = value
                 }
@@ -238,6 +302,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             for p in tree.allParameters { params[String(p.address)] = NSNumber(value: p.value) }
             state["op1lfohero.version"] = LfoStateMigration.currentVersion
             state["op1lfohero.params"] = params
+            state["op1lfohero.deviceAuto"] = deviceState().auto
             return state
         }
         set {
@@ -246,6 +311,8 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             base?[Self.baseParameterData] = nil
             super.fullState = base
             guard let params = newValue?["op1lfohero.params"] as? [String: Any] else { return }
+            // A state saved before the setting existed keeps the device it saved.
+            deviceLock.lock(); autoDevice = (newValue?["op1lfohero.deviceAuto"] as? Bool) ?? false; deviceLock.unlock()
             var values: [UInt64: Float] = [:]
             for (key, value) in params {
                 guard let address = UInt64(key), let n = value as? NSNumber else { continue }
@@ -254,6 +321,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             let version = (newValue?["op1lfohero.version"] as? NSNumber)?.intValue ?? 1
             LfoStateMigration.migrate(&values, fromVersion: version)
             for (address, value) in values { tree.parameter(withAddress: address)?.value = value }
+            applyDevice()
         }
     }
 }
@@ -329,6 +397,26 @@ extension OP1LFOHeroAudioUnit: LfoPanelSource {
     }
 
     func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
+
+    /// "device": auto (shown as "auto (tp7)" once a device is seen) or one of the three by hand.
+    var deviceMenu: LfoPanelMenu? {
+        let s = deviceState()
+        let names = LfoParamNames.devices
+        let seen = LfoDeviceAuto.resolve(auto: true, foundMask: s.mask, manual: s.manual)
+        let label = s.mask != 0 && seen < names.count ? "auto (\(names[seen]))" : "auto"
+        return LfoPanelMenu(label: "device", options: [label] + names, selection: s.auto ? 0 : 1 + s.manual, width: 10) { [weak self] i in
+            guard let self else { return }
+            if i == 0 {
+                self.setAutoDevice(true)
+            } else {
+                self.setAutoDevice(false)
+                let v = Float(i - 1)
+                self.set(LfoParamAddress.device, v, .touch)
+                self.set(LfoParamAddress.device, v, .value)
+                self.set(LfoParamAddress.device, v, .release)
+            }
+        }
+    }
 
     var panelStatus: LfoPanelStatus {
         let h = host

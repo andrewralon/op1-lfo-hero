@@ -56,6 +56,8 @@ do {
     var beat = 0.0, playing = true
     var sent: [(Int64, [UInt8])] = []
 
+    // "auto" device would follow whatever hardware is plugged in; fix the device by hand so runs compare.
+    au.fullState = ["op1lfohero.version": 4, "op1lfohero.params": [String: NSNumber](), "op1lfohero.deviceAuto": false]
     au.maximumFramesToRender = frames
     au.musicalContextBlock = { t, num, den, b, offset, down in
         t?.pointee = tempo; num?.pointee = 4; den?.pointee = 4; b?.pointee = beat

@@ -1,3 +1,4 @@
+import CoreMIDI
 import Foundation
 
 // MARK: - Names (off the render thread)
@@ -114,6 +115,50 @@ enum LfoParamDescriptors {
         menu("onStop", "on stop", LfoParamAddress.onStop, LfoParamNames.onStop, group: stop)
         return out
     }()
+}
+
+// MARK: - Device auto (off the render thread)
+
+/// "auto" for the plug-in's device menu: follow whichever of the three devices is connected. One rule for
+/// every host, so the Logic and the Ableton plug-ins agree. A device counts as connected when an online MIDI
+/// destination's name matches its profile (`DeviceProfile.matches`, the same test the app's auto-detect uses).
+enum LfoDeviceAuto {
+    /// The device to drive. By hand it is `manual`. In auto it is `manual` if that device is connected, else
+    /// the first connected one, else `manual` (so nothing changes while nothing is plugged in).
+    static func resolve(auto: Bool, foundMask: UInt32, manual: Int) -> Int {
+        let count = min(LfoParamTable.devices.count, 32)
+        guard auto, foundMask != 0 else { return manual }
+        if manual >= 0, manual < count, foundMask & (UInt32(1) << UInt32(manual)) != 0 { return manual }
+        for d in 0..<count where foundMask & (UInt32(1) << UInt32(d)) != 0 { return d }
+        return manual
+    }
+
+    /// Bit d is set when some name in `destinationNames` matches device d.
+    static func foundMask(destinationNames: [String]) -> UInt32 {
+        var mask: UInt32 = 0
+        for (d, profile) in LfoParamTable.devices.enumerated() where d < 32 {
+            if destinationNames.contains(where: { profile.matches(endpointName: $0) }) { mask |= UInt32(1) << UInt32(d) }
+        }
+        return mask
+    }
+
+    /// The online MIDI destinations' display names.
+    static func destinationNames() -> [String] {
+        var names: [String] = []
+        for i in 0..<MIDIGetNumberOfDestinations() {
+            let e = MIDIGetDestination(i)
+            var offline: Int32 = 0
+            MIDIObjectGetIntegerProperty(e, kMIDIPropertyOffline, &offline)
+            var name: Unmanaged<CFString>?
+            guard offline == 0, MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &name) == noErr,
+                  let n = name?.takeRetainedValue() else { continue }
+            names.append(n as String)
+        }
+        return names
+    }
+
+    /// Which devices are connected right now.
+    static func scan() -> UInt32 { foundMask(destinationNames: destinationNames()) }
 }
 
 // MARK: - Factory presets (off the render thread)

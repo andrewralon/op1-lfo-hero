@@ -728,3 +728,56 @@ final class LfoStateMigrationTests: XCTestCase {
         XCTAssertEqual(values[onAddress], 0)
     }
 }
+
+// MARK: - Device auto
+
+/// The rule behind the device menu's "auto", shared by the Logic and the Ableton plug-ins.
+final class LfoDeviceAutoTests: XCTestCase {
+    private func bit(_ d: Int) -> UInt32 { UInt32(1) << UInt32(d) }
+
+    func testByHandIsAlwaysTheChosenDevice() {
+        for mask in [UInt32(0), bit(1), bit(0) | bit(2), 0b111] {
+            for manual in 0..<3 {
+                XCTAssertEqual(LfoDeviceAuto.resolve(auto: false, foundMask: mask, manual: manual), manual)
+            }
+        }
+    }
+
+    func testAutoFollowsTheConnectedDevice() {
+        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(2), manual: 0), 2, "only a TP-7: the TP-7")
+        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(1), manual: 0), 1)
+    }
+
+    func testAutoKeepsTheChosenDeviceIfItIsConnected() {
+        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(0) | bit(2), manual: 2), 2)
+        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(0) | bit(2), manual: 0), 0)
+    }
+
+    func testAutoPicksTheFirstWhenTheChosenOneIsNotConnected() {
+        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(1) | bit(2), manual: 0), 1)
+    }
+
+    func testAutoWithNothingConnectedChangesNothing() {
+        for manual in 0..<3 { XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: 0, manual: manual), manual) }
+    }
+
+    func testOutOfRangeManualDoesNotCrash() {
+        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(1), manual: 9), 1)
+        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(1), manual: -1), 1)
+        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: 0, manual: 9), 9)
+    }
+
+    /// Names as CoreMIDI shows them, matched by each profile's tokens (the app's own auto-detect test).
+    func testFoundMaskFromEndpointNames() {
+        XCTAssertEqual(LfoDeviceAuto.foundMask(destinationNames: []), 0)
+        XCTAssertEqual(LfoDeviceAuto.foundMask(destinationNames: ["IAC Driver Bus 1", "Akai Network - MIDI"]), 0)
+        XCTAssertEqual(LfoDeviceAuto.foundMask(destinationNames: ["OP-1"]), bit(0))
+        XCTAssertEqual(LfoDeviceAuto.foundMask(destinationNames: ["TP-7"]), bit(2))
+        XCTAssertEqual(LfoDeviceAuto.foundMask(destinationNames: ["TX-6", "IAC Driver Bus 1", "tp7 Bluetooth"]), bit(1) | bit(2))
+    }
+
+    /// The simulator has no MIDI: the live scan must simply find nothing there, not fail.
+    func testScanDoesNotCrash() {
+        _ = LfoDeviceAuto.scan()
+    }
+}
