@@ -60,7 +60,7 @@ public:
     ProbeProcessor()
         : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true))
     {
-        direct = std::make_unique<DirectOut>("IAC");
+        direct = std::make_unique<DirectOut>("OP-1");
     }
 
     const juce::String getName() const override { return "op1 lfo hero VST3 probe"; }
@@ -91,7 +91,7 @@ public:
                 {
                     midi.addEvent(juce::MidiMessage::controllerEvent(ch, 20 + ch, ch * 25 + step), pos);
                     if (direct != nullptr && direct->ok())   // the direct path: not through Live's routing at all
-                        direct->cc(ch, 40 + ch, ch * 25 + step);
+                        direct->cc(ch, 10, (ch - 1) * 42 + (ch == 4 ? 1 : 0));   // pan: ch1 0, ch2 42, ch3 84, ch4 127
                 }
                 step = (step + 1) % 10;
                 samplesToNext = samplesPerStep;
