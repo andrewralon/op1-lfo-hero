@@ -727,7 +727,11 @@ with the channels intact?
         less about 1.3 ms (12.9 → 11.6, 4.92 → 3.67, 23.6 → 22.2), at all three sizes, which confirms it is Live's latency compensation
         and not a cost of the direct send. (A first 128 run read nothing: the wrong project was
         loaded.)
-      - Not done: the real OP-1 over USB
+      - **OP-1 over USB (E9, 2026-12-03): future timestamps are honoured.** `tools/midi/futuresend`
+        sent four pans stamped 3 s apart in one call; the OP-1's monitor showed them one at a
+        time, in order (by eye). The USB delay itself is unmeasurable (the OP-1 transmits nothing
+        back) and is common to every route anyway.
+      - Not done: the USB delay itself
         (IAC was the receiver, so the USB driver's own delay is not in these numbers); loop,
         tempo changes and a stop mid-run.
 - [ ] E5 🙋 Decide. What the results leave:

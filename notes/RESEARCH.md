@@ -1638,6 +1638,16 @@ every 16th of the playhead came out at 125.00 ms spacing at 120 bpm with no skip
 - Receivers: `tools/midi/miditimes <device> [seconds]` compares the paths from the same 16th
   (matched by value) and reports spacing and relative offset.
 
+**The USB driver honours a future timestamp (OP-1 Field over USB-C, `tools/midi/futuresend`).**
+Four CC 10 (pan) values on channel 1 (20, 40, 60, 80) were handed to CoreMIDI in one call,
+timestamped 3, 6, 9 and 12 s ahead. The OP-1's own MIDI monitor showed them one at a time,
+about 3 s apart (read by eye, so the spacing is not measured to the millisecond), in order, then
+the restore (pan 64 on channels 1-4) that was sent with timestamp 0. So the Apple USB MIDI
+driver schedules by stamp, as the IAC driver does, and the timestamped send the VST3 relies on
+works on real hardware. The OP-1 transmits nothing back, so a machine cannot time it; the USB
+hop is also the same for every route (the plug-in, the app, Live's routing), so it does not
+separate the options.
+
 **Not measured:** the USB driver's own delay to a real device (the receiver was IAC, and the
 OP-1 transmits nothing back); loop, tempo changes and a stop in the middle of a run; the TX-6 and
 TP-7; Max for Live's channel limit (forum reports only, never run here).
