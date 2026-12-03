@@ -27,5 +27,5 @@ target_sources(Vst3Probe PRIVATE Source/ProbeProcessor.cpp)
 target_compile_definitions(Vst3Probe PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(Vst3Probe PRIVATE
-    juce::juce_audio_utils juce::juce_audio_processors
+    juce::juce_audio_utils juce::juce_audio_processors "-framework CoreMIDI"
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
