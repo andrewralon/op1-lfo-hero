@@ -776,13 +776,20 @@ private struct MenuField: View {
             }
         } label: {
             HStack(spacing: m.gap * 0.6) {
-                ZStack(alignment: .leading) {
-                    if let template { Text(template).lineLimit(1).hidden() }
-                    Text(options.indices.contains(selection) ? options[selection] : "—")
-                        .lineLimit(1)
-                        // A fixed-width field cuts a long name in the middle, so "…DAW Control" and
-                        // "…MIDI" stay apart.
-                        .truncationMode(width == nil ? .tail : .middle)
+                if width != nil, let template {
+                    // A fixed-width field: the template alone sets the width, and a longer name is cut
+                    // in the middle, so "…DAW Control" and "…MIDI" stay apart.
+                    Text(template).lineLimit(1).hidden().overlay(alignment: .leading) {
+                        Text(options.indices.contains(selection) ? options[selection] : "—")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } else {
+                    ZStack(alignment: .leading) {
+                        if let template { Text(template).lineLimit(1).hidden() }
+                        Text(options.indices.contains(selection) ? options[selection] : "—")
+                            .lineLimit(1)
+                    }
                 }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: m.small * 0.7))
