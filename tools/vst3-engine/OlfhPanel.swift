@@ -18,6 +18,10 @@ public typealias OlfhSetValue = @convention(c) (UnsafeMutableRawPointer?, UInt64
 /// Writes the footer's detail line (UTF-8, NUL-terminated) into `buf`; returns its length.
 public typealias OlfhDetailText = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<CChar>?, Int32) -> Int32
 
+public typealias OlfhPortList = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<CChar>?, Int32) -> Int32
+public typealias OlfhPortGet = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<CChar>?, Int32) -> Int32
+public typealias OlfhPortSet = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
+
 /// What the panel reads and writes.
 private final class VstPanelSource: LfoPanelSource {
     private let engine: OlfhHandle?
@@ -62,20 +66,106 @@ private final class VstPanelSource: LfoPanelSource {
     }
 }
 
+/// Which MIDI port this instance sends to: "auto" (found by the device's name) or one the user picked.
+/// Not part of the shared panel: only the VST3 has a port of its own to choose (in an Audio Unit the
+/// host routes the MIDI).
+@MainActor
+private final class PortChoice: ObservableObject {
+    @Published var chosen: String = ""
+    @Published var ports: [String] = []
+    private let ctx: UnsafeMutableRawPointer?
+    private let list: OlfhPortList
+    private let get: OlfhPortGet
+    private let set: OlfhPortSet
+
+    init(ctx: UnsafeMutableRawPointer?, list: @escaping OlfhPortList, get: @escaping OlfhPortGet, set: @escaping OlfhPortSet) {
+        self.ctx = ctx; self.list = list; self.get = get; self.set = set
+        refresh()
+    }
+
+    private func text(_ f: OlfhPortList) -> String {
+        var buf = [CChar](repeating: 0, count: 4096)
+        return f(ctx, &buf, Int32(buf.count)) > 0 ? String(cString: buf) : ""
+    }
+
+    func refresh() {
+        ports = text(list).split(separator: "\n").map(String.init)
+        chosen = text(get)
+    }
+
+    func choose(_ name: String) {
+        name.withCString { set(ctx, $0) }
+        chosen = name
+    }
+}
+
+private struct PortBar: View {
+    @ObservedObject var port: PortChoice
+    private let mono = Font.system(size: 13, design: .monospaced)
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("midi port").font(mono).foregroundColor(C.text.opacity(0.7))
+            Menu {
+                Button("auto (by the device's name)") { port.choose("") }
+                if !port.ports.isEmpty { Divider() }
+                ForEach(port.ports, id: \.self) { name in
+                    Button(name) { port.choose(name) }
+                }
+            } label: {
+                Text(port.chosen.isEmpty ? "auto" : port.chosen).font(mono).foregroundColor(C.white)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 4).fill(C.bg3))
+            if !port.chosen.isEmpty && !port.ports.contains(port.chosen) {
+                Text("not found").font(mono).foregroundColor(C.orange)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: OlfhPanelLayout.barHeight)
+        .frame(maxWidth: .infinity)
+        .background(C.bg)
+        .onAppear { port.refresh() }
+    }
+}
+
+enum OlfhPanelLayout {
+    /// The VST3-only bar under the shared panel.
+    static let barHeight: CGFloat = 34
+}
+
+private struct OlfhPanelRoot: View {
+    @ObservedObject var model: LfoPanelModel
+    @ObservedObject var port: PortChoice
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LfoPanelView(model: model)
+            PortBar(port: port)
+        }
+        .background(C.bg)
+    }
+}
+
 @MainActor
 private final class OlfhPanelHost {
     let model = LfoPanelModel()
     let source: VstPanelSource
-    var hosting: NSHostingView<LfoPanelView>?
+    let port: PortChoice
+    var hosting: NSHostingView<OlfhPanelRoot>?
 
-    init(source: VstPanelSource) {
+    init(source: VstPanelSource, port: PortChoice) {
         self.source = source
+        self.port = port
         model.source = source   // weak in the model: this object keeps it alive
     }
 
     func attach(to parent: NSView) {
         detach()
-        let view = NSHostingView(rootView: LfoPanelView(model: model))
+        let view = NSHostingView(rootView: OlfhPanelRoot(model: model, port: port))
         view.frame = parent.bounds
         view.autoresizingMask = [.width, .height]
         parent.addSubview(view)
@@ -92,15 +182,17 @@ private final class OlfhPanelHost {
 public func olfh_panel_width() -> Int32 { Int32(LfoPanelView.preferredSize.width) }
 
 @_cdecl("olfh_panel_height")
-public func olfh_panel_height() -> Int32 { Int32(LfoPanelView.preferredSize.height) }
+public func olfh_panel_height() -> Int32 { Int32(LfoPanelView.preferredSize.height + OlfhPanelLayout.barHeight) }
 
 /// A panel for the engine `engine` (may be NULL: then it shows nothing live). Returns an opaque handle.
 @_cdecl("olfh_panel_create")
 public func olfh_panel_create(_ engine: OlfhHandle?, _ ctx: UnsafeMutableRawPointer?, _ getValue: OlfhGetValue,
-                              _ setValue: OlfhSetValue, _ detailText: OlfhDetailText) -> UnsafeMutableRawPointer {
+                              _ setValue: OlfhSetValue, _ detailText: OlfhDetailText, _ ports: OlfhPortList,
+                              _ port: OlfhPortGet, _ setPort: OlfhPortSet) -> UnsafeMutableRawPointer {
     MainActor.assumeIsolated {
         let source = VstPanelSource(engine: engine, ctx: ctx, getValue: getValue, setValue: setValue, detailText: detailText)
-        return Unmanaged.passRetained(OlfhPanelHost(source: source)).toOpaque()
+        let choice = PortChoice(ctx: ctx, list: ports, get: port, set: setPort)
+        return Unmanaged.passRetained(OlfhPanelHost(source: source, port: choice)).toOpaque()
     }
 }
 

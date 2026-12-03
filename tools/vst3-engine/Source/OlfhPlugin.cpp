@@ -183,7 +183,7 @@ class PortRouter
 public:
     static constexpr int kMaxDevices = 8;
 
-    explicit PortRouter(std::atomic<uint32_t>* foundMask) : devices(std::min((int) olfh_device_count(), (int) kMaxDevices)), mask(foundMask)
+    PortRouter(std::atomic<uint32_t>* foundMask, const std::string& initialChoice) : choice(initialChoice), devices(std::min((int) olfh_device_count(), (int) kMaxDevices)), mask(foundMask)
     {
         mach_timebase_info_data_t tb;
         mach_timebase_info(&tb);
@@ -234,11 +234,18 @@ public:
     }
 
     bool found(int device) const { return device >= 0 && device < devices && dest[device].load() != 0; }
+
+    /// Not the render thread. "" = find the device's port by name.
+    void setChoice(const std::string& name)
+    {
+        { std::lock_guard<std::mutex> lock(choiceMutex); choice = name; }
+        rescan();
+    }
     double ticksPerNs() const { return nsToMach; }
 
 private:
     /// The first online destination whose display name contains any of `needles`.
-    static MIDIEndpointRef findDestination(const std::vector<std::string>& needles)
+    static MIDIEndpointRef findDestination(const std::vector<std::string>& needles, bool exact = false)
     {
         for (ItemCount i = 0; i < MIDIGetNumberOfDestinations(); ++i)
         {
@@ -253,7 +260,8 @@ private:
             for (const auto& needle : needles)
             {
                 CFStringRef want = CFStringCreateWithCString(nullptr, needle.c_str(), kCFStringEncodingUTF8);
-                hit = CFStringFindWithOptions(name, want, CFRangeMake(0, CFStringGetLength(name)), kCFCompareCaseInsensitive, nullptr);
+                hit = exact ? CFStringCompare(name, want, 0) == kCFCompareEqualTo
+                            : CFStringFindWithOptions(name, want, CFRangeMake(0, CFStringGetLength(name)), kCFCompareCaseInsensitive, nullptr);
                 CFRelease(want);
                 if (hit) break;
             }
@@ -267,7 +275,10 @@ private:
     {
         for (int d = 0; d < devices; ++d)
         {
-            const MIDIEndpointRef now = findDestination(portNeedles(d));
+            std::string picked;
+            { std::lock_guard<std::mutex> lock(choiceMutex); picked = choice; }
+            // A port the user picked is exact and the same for every device (one instance drives one).
+            const MIDIEndpointRef now = picked.empty() ? findDestination(portNeedles(d)) : findDestination({ picked }, true);
             const MIDIEndpointRef before = dest[d].exchange(now);
             if (now != before)
                 os_log(OS_LOG_DEFAULT, "olfh: device %d port %{public}s", d, now != 0 ? "found" : "lost");
@@ -294,6 +305,8 @@ private:
         if (playing || recent) olfh_presence_post(d);
     }
 
+    std::mutex choiceMutex;
+    std::string choice;
     const int devices;
     std::atomic<uint32_t>* mask;           // the engine's: which devices' ports are found
     MIDIClientRef client = 0;
@@ -307,6 +320,41 @@ private:
     dispatch_queue_t queue = nullptr;
     dispatch_source_t timer = nullptr;
 };
+
+/// The SDK's UTF-16 → UTF-8 (message strings).
+std::string fromTChar(const TChar* t)
+{
+    CFIndex n = 0;
+    while (t[n] != 0) ++n;
+    CFStringRef cf = CFStringCreateWithCharacters(nullptr, (const UniChar*) t, n);
+    char buf[512] = {0};
+    if (cf != nullptr)
+    {
+        CFStringGetCString(cf, buf, sizeof(buf), kCFStringEncodingUTF8);
+        CFRelease(cf);
+    }
+    return buf;
+}
+
+/// Every online MIDI destination's display name (what the port picker lists).
+std::vector<std::string> destinationNames()
+{
+    std::vector<std::string> out;
+    for (ItemCount i = 0; i < MIDIGetNumberOfDestinations(); ++i)
+    {
+        MIDIEndpointRef e = MIDIGetDestination(i);
+        SInt32 offline = 0;
+        MIDIObjectGetIntegerProperty(e, kMIDIPropertyOffline, &offline);
+        CFStringRef name = nullptr;
+        MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &name);
+        if (name == nullptr) continue;
+        char buf[512] = {0};
+        CFStringGetCString(name, buf, sizeof(buf), kCFStringEncodingUTF8);
+        CFRelease(name);
+        if (offline == 0 && buf[0] != 0) out.push_back(buf);
+    }
+    return out;
+}
 
 /// All bytes of a stream.
 std::vector<uint8_t> readAll(IBStream* stream)
@@ -343,6 +391,22 @@ public:
         gRegistry.erase(engineId);
     }
 
+    /// Live logs a warning when this is not implemented; there is nothing to prepare here.
+    tresult PLUGIN_API setProcessing(TBool) SMTG_OVERRIDE { return kResultOk; }
+
+    /// The controller's panel picks the MIDI port by message (`olfh.port`: "" = automatic).
+    tresult PLUGIN_API notify(IMessage* message) SMTG_OVERRIDE
+    {
+        if (message != nullptr && std::strcmp(message->getMessageID(), "olfh.port") == 0)
+        {
+            TChar name[256] = {0};
+            message->getAttributes()->getString("name", name, sizeof(name));
+            setPortChoice(fromTChar(name));
+            return kResultOk;
+        }
+        return AudioEffect::notify(message);
+    }
+
     /// Once connected to the controller, tell it which engine to read the panel's live state from.
     tresult PLUGIN_API connect(IConnectionPoint* other) SMTG_OVERRIDE
     {
@@ -375,7 +439,7 @@ public:
     tresult PLUGIN_API setActive(TBool state) SMTG_OVERRIDE
     {
         if (state && !router)
-            router = std::make_unique<PortRouter>(&shared->portMask);
+            router = std::make_unique<PortRouter>(&shared->portMask, getPortChoice());
         else if (!state)
             router.reset();
         return AudioEffect::setActive(state);
@@ -388,14 +452,18 @@ public:
         const int n = olfh_state_values(bytes.data(), (int32_t) bytes.size(), pairs.data(), (int32_t) pairs.size());
         if (n < 0) return kResultFalse;
         for (int i = 0; i < n; ++i) olfh_set(engine, (uint64_t) pairs[i * 2], (float) pairs[i * 2 + 1]);
+        char port[512] = {0};
+        olfh_state_port(bytes.data(), (int32_t) bytes.size(), port, sizeof(port));
+        setPortChoice(port);
         return kResultOk;
     }
 
     tresult PLUGIN_API getState(IBStream* stream) SMTG_OVERRIDE
     {
         if (stream == nullptr) return kResultFalse;
-        std::vector<uint8_t> bytes((size_t) olfh_state_save(engine, nullptr, 0));
-        if (olfh_state_save(engine, bytes.data(), (int32_t) bytes.size()) != (int32_t) bytes.size()) return kResultFalse;
+        const std::string port = getPortChoice();
+        std::vector<uint8_t> bytes((size_t) olfh_state_save(engine, port.c_str(), nullptr, 0));
+        if (olfh_state_save(engine, port.c_str(), bytes.data(), (int32_t) bytes.size()) != (int32_t) bytes.size()) return kResultFalse;
         int32 wrote = 0;
         return stream->write(bytes.data(), (int32) bytes.size(), &wrote) == kResultOk && wrote == (int32) bytes.size() ? kResultOk : kResultFalse;
     }
@@ -505,6 +573,18 @@ public:
     static FUnknown* createInstance(void*) { return (IAudioProcessor*) new OlfhProcessor(); }
 
 private:
+    std::string getPortChoice()
+    {
+        std::lock_guard<std::mutex> lock(portMutex);
+        return portChoice;
+    }
+    void setPortChoice(const std::string& name)
+    {
+        { std::lock_guard<std::mutex> lock(portMutex); portChoice = name; }
+        if (router) router->setChoice(name);
+    }
+    std::mutex portMutex;
+    std::string portChoice;                // "" = by the device's name
     std::shared_ptr<Engine> shared;        // made with the processor, shared with the controller
     OlfhHandle engine = nullptr;           // shared->h
     int64_t engineId = 0;
@@ -680,7 +760,24 @@ public:
         char token[64] = "device";
         olfh_device_token(device, 0, token, sizeof(token));
         const bool found = engine != nullptr && (engine->portMask.load() & (1u << device)) != 0;
-        return found ? std::string("midi out: ") + token : std::string("no ") + token + " port found";
+        const std::string name = portChoice.empty() ? std::string(token) : portChoice;
+        return found ? std::string("midi out: ") + name : std::string("no ") + name + " port found";
+    }
+
+    /// The panel's port picker: the choice is kept here and told to the processor, which saves it.
+    const std::string& chosenPort() const { return portChoice; }
+    void choosePort(const char* name)
+    {
+        portChoice = name != nullptr ? name : "";
+        if (IMessage* msg = allocateMessage())
+        {
+            TChar tname[256];
+            toTChar(portChoice, tname, 256);
+            msg->setMessageID("olfh.port");
+            msg->getAttributes()->setString("name", tname);
+            sendMessage(msg);
+            msg->release();
+        }
     }
 
     OlfhHandle engineHandle() const { return engine ? engine->h : nullptr; }
@@ -693,7 +790,18 @@ public:
         const int n = olfh_state_values(bytes.data(), (int32_t) bytes.size(), pairs.data(), (int32_t) pairs.size());
         if (n < 0) return kResultFalse;
         for (int i = 0; i < n; ++i) applyPlain((uint64_t) pairs[i * 2], pairs[i * 2 + 1]);
+        char port[512] = {0};
+        olfh_state_port(bytes.data(), (int32_t) bytes.size(), port, sizeof(port));
+        portChoice = port;
         return kResultOk;
+    }
+
+    /// Live maps a program-change parameter to a MIDI channel through this; the factory presets
+    /// belong to the root unit, on the instrument's one event input.
+    tresult PLUGIN_API getUnitByBus(MediaType type, BusDirection dir, int32 busIndex, int32 /*channel*/, UnitID& unitId) SMTG_OVERRIDE
+    {
+        if (type == kEvent && dir == kInput && busIndex == 0) { unitId = kRootUnitId; return kResultTrue; }
+        return kResultFalse;
     }
 
     /// Picking a factory preset moves every parameter, as the processor does for itself.
@@ -715,6 +823,7 @@ public:
 
 private:
     std::shared_ptr<Engine> engine;   // set by the processor's message
+    std::string portChoice;           // "" = by the device's name; saved in the processor's state
     std::unordered_set<ParamID> editing;
 
     void applyPlain(uint64_t address, double plain)
@@ -736,6 +845,22 @@ static int32_t panelDetail(void* ctx, char* buf, int32_t cap)
     return n;
 }
 
+static int32_t copyOut(const std::string& text, char* buf, int32_t cap)
+{
+    const int32_t n = (int32_t) std::min<size_t>(text.size(), (size_t) cap - 1);
+    std::memcpy(buf, text.data(), (size_t) n);
+    buf[n] = 0;
+    return n;
+}
+static int32_t portList(void*, char* buf, int32_t cap)
+{
+    std::string joined;
+    for (const auto& name : destinationNames()) joined += (joined.empty() ? "" : "\n") + name;
+    return copyOut(joined, buf, cap);
+}
+static int32_t portGet(void* ctx, char* buf, int32_t cap) { return copyOut(static_cast<OlfhController*>(ctx)->chosenPort(), buf, cap); }
+static void portSet(void* ctx, const char* name) { static_cast<OlfhController*>(ctx)->choosePort(name); }
+
 static ViewRect panelRect() { return ViewRect(0, 0, olfh_panel_width(), olfh_panel_height()); }
 
 OlfhView::OlfhView(OlfhController* owner) : CPluginView(nullptr), controller(owner)
@@ -747,7 +872,7 @@ OlfhView::OlfhView(OlfhController* owner) : CPluginView(nullptr), controller(own
 tresult PLUGIN_API OlfhView::attached(void* parent, FIDString type)
 {
     destroyPanel();
-    panel = olfh_panel_create(controller->engineHandle(), controller, panelGet, panelSet, panelDetail);
+    panel = olfh_panel_create(controller->engineHandle(), controller, panelGet, panelSet, panelDetail, portList, portGet, portSet);
     olfh_panel_attach(panel, parent);
     return CPluginView::attached(parent, type);
 }

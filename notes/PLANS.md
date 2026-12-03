@@ -959,6 +959,15 @@ hundred lines of C++ plus a few hundred of Swift glue.
       and automates. The **port picker was not built**: the automatic match by device name has worked on
       the OP-1; build it if a second device of one kind, a Bluetooth port name, or a request makes it
       worth it (a VST3-only bar around the shared panel would do it without touching the Audio Unit's).
+      **Port picker (2026-12-03, built, not yet tried in Live):** a bar under the shared panel, "midi port
+      [auto ▾]", in the VST3 only (the Audio Unit's panel is untouched: in an AU the host routes the MIDI).
+      The menu lists the online MIDI destinations; the choice is per instance, applies to whatever device
+      is selected, is told to the processor by a message (`olfh.port`) and **saved in the plug-in's state**
+      (`olfh.port` beside the engine's values; a state with none means "by the device's name"). A chosen
+      port that is not there shows "not found" in orange and the footer says no port. Also fixed, from
+      Live's log: it warned that `setProcessing` was not implemented and could not map the program-change
+      parameter to a MIDI channel (now `getUnitByBus` answers for the event input). Checks: validator
+      47/47; the harness round-trips the chosen port through the state; `panel_smoke` renders the bar.
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.

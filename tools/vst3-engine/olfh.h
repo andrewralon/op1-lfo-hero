@@ -37,7 +37,8 @@ int32_t olfh_preset_name(int32_t i, char* buf, int32_t cap);
 int32_t olfh_preset_values(int32_t i, double* out, int32_t cap);   // (address, value) pairs
 
 // Saved state
-int32_t olfh_state_save(OlfhHandle, uint8_t* buf, int32_t cap);
+int32_t olfh_state_save(OlfhHandle, const char* port, uint8_t* buf, int32_t cap);   // port: this instance's chosen MIDI port, "" = automatic
+int32_t olfh_state_port(const uint8_t* bytes, int32_t len, char* out, int32_t cap);  // the saved port (0 = none)
 int32_t olfh_state_values(const uint8_t* bytes, int32_t len, double* out, int32_t cap);   // pairs; -1 if not a state
 
 // Devices
@@ -49,9 +50,13 @@ int32_t olfh_device_token(int32_t device, int32_t k, char* buf, int32_t cap);
 typedef float (*OlfhGetValue)(void* ctx, uint64_t address);
 typedef void (*OlfhSetValue)(void* ctx, uint64_t address, float value, int32_t event);   // event: 0 value, 1 touch, 2 release
 typedef int32_t (*OlfhDetailText)(void* ctx, char* buf, int32_t cap);                    // the footer's detail line
+typedef int32_t (*OlfhPortList)(void* ctx, char* buf, int32_t cap);                      // the MIDI destinations, one name per line
+typedef int32_t (*OlfhPortGet)(void* ctx, char* buf, int32_t cap);                       // the chosen port (empty = automatic)
+typedef void (*OlfhPortSet)(void* ctx, const char* name);                                // choose a port ("" = automatic)
 int32_t olfh_panel_width(void);
 int32_t olfh_panel_height(void);
-void* olfh_panel_create(OlfhHandle engine, void* ctx, OlfhGetValue get, OlfhSetValue set, OlfhDetailText detail);
+void* olfh_panel_create(OlfhHandle engine, void* ctx, OlfhGetValue get, OlfhSetValue set, OlfhDetailText detail,
+                        OlfhPortList ports, OlfhPortGet port, OlfhPortSet setPort);
 void olfh_panel_attach(void* panel, void* parentNSView);
 void olfh_panel_detach(void* panel);
 void olfh_panel_destroy(void* panel);

@@ -209,17 +209,28 @@ public func olfh_preset_values(_ i: Int32, _ out: UnsafeMutablePointer<Double>?,
 // MARK: - Saved state
 
 /// The state as bytes: the same content as the Audio Unit's `fullState` (`op1lfohero.version` and
-/// `op1lfohero.params` by address), as JSON, so a state means the same in either. Returns the
-/// number of bytes (more than `cap` means it did not fit and nothing was written).
+/// `op1lfohero.params` by address), as JSON, so a state means the same in either, plus the shell's own
+/// `olfh.port` (the MIDI port this instance was told to use; empty = pick it by the device's name).
+/// Returns the number of bytes (more than `cap` means it did not fit and nothing was written).
 @_cdecl("olfh_state_save")
-public func olfh_state_save(_ h: OlfhHandle, _ buf: UnsafeMutablePointer<UInt8>?, _ cap: Int32) -> Int32 {
+public func olfh_state_save(_ h: OlfhHandle, _ port: UnsafePointer<CChar>?, _ buf: UnsafeMutablePointer<UInt8>?, _ cap: Int32) -> Int32 {
     let core = instance(h).pointee.core
     var params: [String: NSNumber] = [:]
     for d in LfoParamDescriptors.all { params[String(d.address)] = NSNumber(value: core.pointee.value(d.address)) }
-    let state: [String: Any] = ["op1lfohero.version": LfoStateMigration.currentVersion, "op1lfohero.params": params]
+    var state: [String: Any] = ["op1lfohero.version": LfoStateMigration.currentVersion, "op1lfohero.params": params]
+    if let port, port.pointee != 0 { state["olfh.port"] = String(cString: port) }
     guard let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) else { return 0 }
     if let buf = buf, data.count <= Int(cap) { data.copyBytes(to: buf, count: data.count) }
     return Int32(data.count)
+}
+
+/// The `olfh.port` of a saved state, as UTF-8 in `out`; returns its length (0 = none saved).
+@_cdecl("olfh_state_port")
+public func olfh_state_port(_ bytes: UnsafePointer<UInt8>?, _ len: Int32, _ out: UnsafeMutablePointer<CChar>?, _ cap: Int32) -> Int32 {
+    guard let bytes = bytes, len > 0,
+          let root = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: Int(len)))) as? [String: Any],
+          let port = root["olfh.port"] as? String else { return copyUTF8("", out, cap) }
+    return copyUTF8(port, out, cap)
 }
 
 /// Parses a saved state into (address, value) pairs of doubles in `out`, migrated to the current

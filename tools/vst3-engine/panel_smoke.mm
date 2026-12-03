@@ -12,6 +12,9 @@ static int edits = 0, touches = 0, releases = 0;
 static float getV(void*, uint64_t a) { return olfh_get(engine, a); }
 static void setV(void*, uint64_t a, float v, int32_t ev) { olfh_set(engine, a, v); ++edits; if (ev == 1) ++touches; if (ev == 2) ++releases; }
 static int32_t detail(void*, char* buf, int32_t cap) { return (int32_t) snprintf(buf, (size_t) cap, "midi out: op-1 (smoke test)"); }
+static int32_t ports(void*, char* buf, int32_t cap) { return (int32_t) snprintf(buf, (size_t) cap, "OP-1\nIAC Driver Bus 1"); }
+static int32_t portGet(void*, char* buf, int32_t cap) { return (int32_t) snprintf(buf, (size_t) cap, "OP-1"); }
+static void portSet(void*, const char* name) { std::printf("port chosen: '%s'\n", name); }
 
 int main(int argc, char** argv)
 {
@@ -23,7 +26,7 @@ int main(int argc, char** argv)
                                                     styleMask:NSWindowStyleMaskBorderless
                                                       backing:NSBackingStoreBuffered defer:NO];
         [win setReleasedWhenClosed:NO];
-        void* panel = olfh_panel_create(engine, nullptr, getV, setV, detail);
+        void* panel = olfh_panel_create(engine, nullptr, getV, setV, detail, ports, portGet, portSet);
         olfh_panel_attach(panel, (__bridge void*) win.contentView);
         [win orderFront:nil];
 
