@@ -734,7 +734,8 @@ with the channels intact?
       - Not done: the USB delay itself
         (IAC was the receiver, so the USB driver's own delay is not in these numbers); loop,
         tempo changes and a stop mid-run.
-- [ ] E5 🙋 Decide. What the results leave:
+- [x] E5 🙋 Decided 2026-12-03: **plan the single direct-send VST3** (E6-E9); the plan is below. Building
+      starts with the spike (V0). What the results left:
       - **One VST3 that sends straight to the device's CoreMIDI port (E6):** the leading option now:
         one plug-in, all channels. Needs the timing and the real-device checks listed under E6.
       - **One VST3 instance per OP-1 track, each with its own receiver track** (Ch. 1-4 fixed in
@@ -753,6 +754,108 @@ with the channels intact?
         that names its channel, then one track per channel.
       - **Mac app as clock slave**: no plug-in, nothing to build.
       The probe itself should be deleted once this is decided.
+
+## The real plug-in: scope and plan (2026-12-03)
+
+Written for the person deciding whether to build it. Rough effort figures are mine, not
+measured: treat them as ±50%.
+
+### What it is
+
+One VST3 instrument (`op1 lfo hero`) for Live on the Mac. The host's playhead and tempo drive the
+same LFOs as the Audio Unit; the generated CCs go **straight to the device's CoreMIDI port**,
+timestamped to each LFO tick (E6-E9). No receiver tracks, every channel kept, one plug-in per
+device.
+
+### Decision: reuse the Swift engine, do not rewrite it
+
+| | A. Swift engine behind a C ABI, thin C++ shell (**recommended**) | B. Rewrite in C++ / JUCE |
+|---|---|---|
+| Engine | the shipping `LfoKernel` / `LfoRenderCore`, unchanged maths | a second kernel, held in step by tests |
+| Panel | the shipping SwiftUI panel in an `NSView` | a new JUCE panel |
+| Device tables | `DeviceProfiles.swift`, one source of truth | a generated copy, or a second set to edit |
+| Saved state, presets, parameter meanings | identical to the AU (state version 4) | reimplemented |
+| Windows | **no** | possible, but CoreMIDI is gone too, so it is a separate port anyway |
+| Licence | VST3 SDK is MIT since 3.8 ([Steinberg](https://steinbergmedia.github.io/vst3_dev_portal/pages/VST+3+Licensing/VST3+License)) | JUCE 8: free Starter tier, Indie $40/user/month or $800 perpetual, Pro $175/month or $3500 (launch coverage; the revenue limits I found conflict: check [JUCE's page](https://forum.juce.com/t/revenue-limits-for-juce-tiers/61058) before relying on any) |
+| Cost | smaller, but the Swift-in-a-VST3 link is unproven (V0) | larger, and the two engines can drift |
+
+Why A: the engine is already isolated from the host (`LfoRenderCore` takes timing and events in
+and hands MIDI out; the `AUAudioUnit` is "thin glue", 392 lines), it is the one piece with a test
+suite that pins its bytes (parity, restatement, real-time), and the Logic and Live versions then
+cannot disagree. B only wins if Windows matters, and Windows is a separate port under either
+option (the kernel uses `os_unfair_lock` and Foundation; the direct send is CoreMIDI).
+The probe's JUCE was for the experiment only and is not carried over.
+
+### What carries over, what is new
+
+| Unchanged | Touched | New |
+|---|---|---|
+| `LfoKernel` maths, `LfoParamTable`, `LfoParamAddress` (the ~96 parameters, addresses frozen), `LfoParamNames`, factory presets, `LfoStateMigration`, device profiles, `LfoPanelView` layout | `LfoRenderCore.render` takes `UnsafePointer<AURenderEvent>` (an AU type): give it a plain event list, and the AU glue builds that. `LfoPanelSource.set` takes `AUParameterAutomationEventType`: give it its own touch/value/release enum | a C ABI over the render core; the C++ VST3 shell (`IComponent`, `IEditController`, `IPlugView`); the direct MIDI out (port discovery, picker, timestamped send); packaging |
+
+Size of what exists: `LfoKernel.swift` 1234 lines (kernel, parameter table, render core),
+`DeviceProfiles.swift` 449, `LfoPanelView.swift` 1261, AU glue 392. The shell is new code, a few
+hundred lines of C++ plus a few hundred of Swift glue.
+
+### Steps
+
+- [ ] V0 🤖 **Spike, one to two days, and the go/no-go.** `LfoRenderCore` behind `@_cdecl`
+      functions in a static library; a bare VST3 built on the SDK that loads it, reads the
+      playhead and sends one timestamped CC to the OP-1. Pass: Steinberg's `validator` passes, Live
+      loads it, the CC reaches the OP-1, **and the bundle signs and notarizes** (a Swift library
+      inside a C++ bundle is the unproven part). If any of those fails, fall back to B or stop.
+- [ ] V1 🤖 **Neutral event input** on `LfoRenderCore.render`, a separate change to the *shipping*
+      Audio Unit: it must pass the parity, restatement and real-time tests, `auval`, and a Logic
+      check, and be mergeable without the VST3. Do it as its own PR.
+- [ ] V2 🤖 **VST3 shell:** ~96 parameters from `LfoParamTable` (same addresses, names and value
+      strings), state and presets (the AU's state dictionary, so a preset means the same in both),
+      `ProcessContext` → `LfoHostTiming` (tempo, `projectTimeMusic`, time signature, playing),
+      parameter changes → `set`, incoming notes → the on-note one-shots, the kernel's events out.
+- [ ] V3 🤖 **MIDI output:** find the port from the device profile's name tokens; a port picker
+      saved in the state; hot-plug (unplugging leaves stale endpoints, see `tools/midi/README.md`);
+      every send timestamped (now + the event's sample offset, as in E8); on stop, the existing
+      hold / return-to-rest; post `PluginPresence` so the app's two-senders warning works.
+- [ ] V4 🤖 **Panel:** decouple `LfoPanelSource` from the AU type, host the SwiftUI panel in an
+      `IPlugView` (`NSView`, resizing, Live's window rules), add the port picker, and a status
+      line for Live: stopped, no port found, and "turn off this port's *Track* output in Live's
+      MIDI settings" (the conflict found in E7; the plug-in cannot see that switch).
+- [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
+      presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
+      OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.
+- [ ] V6 🤖/🙋 **Package:** arm64 + x86_64, Developer ID signing and notarization (the Apple
+      Developer membership you have covers it), installer or DMG, install to
+      `/Library/Audio/Plug-Ins/VST3`, uninstall, a "Live setup" page in the docs. **Not
+      distributable through the Mac App Store** (it cannot install into the plug-in folders), so
+      it is a separate download, not part of the App Store record.
+- [ ] V7 🙋 **Decide how it is released:** free or paid, where it is sold (merchant-of-record
+      options were researched in this thread), the name, and support.
+
+Rough effort: V0 1-2 days, V1 1, V2 3-4, V3 2, V4 3, V5 2 (your time), V6 3: **about three
+weeks of focused work**, most of it before anything is visible. Only V0 is worth committing to
+now.
+
+### Rules the VST3 inherits
+
+- **Frozen at its first release**, like the AU: the VST3 class ID (a new GUID, never the AU's
+  `aumi`/`olfh`/`Arln`), parameter addresses and meanings, the state format, preset order, the
+  presence notification name. Live sets store all of them.
+- **Same version number as the iOS and Mac apps** (`notes/SHIPPING.md`).
+- The render path stays real-time: `@_noLocks`, no allocation, nothing new that waits. The C++
+  shell must not allocate or lock in `process()` either.
+- A hardware port written by two things at once is a bug: the shell must never open a port Live
+  has switched on without telling the user, and the app's "plug-in is sending" warning must see it.
+
+### Risks, most likely first
+
+1. **Swift inside a VST3** (V0): linking, the Swift runtime on macOS 14+, notarization. Never
+   done here.
+2. **Live's own port handling:** the *Track* switch conflict is a setup step users can get wrong;
+   the plug-in cannot detect it. Mitigation is the status line and the setup page.
+3. **Touching the shipping AU** (V1): a regression there costs more than the whole VST3 gains.
+   Mitigation: its own PR, the existing test suites, `auval`, a Logic pass.
+4. **Windows users** get nothing from this. If that matters, it is a separate C++ port of the
+   kernel with a different MIDI layer.
+5. **Live-only behaviour not yet seen:** loop, tempo changes and a stop mid-run were never run
+   against the probe.
 
 Delete `tools/vst3-probe/` after E5 unless the port goes ahead. The probe is not a product and
 must never be shipped.
