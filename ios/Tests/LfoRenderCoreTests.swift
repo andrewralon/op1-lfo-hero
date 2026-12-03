@@ -610,3 +610,121 @@ final class LfoRenderCoreNeutralEventsTests: XCTestCase {
         XCTAssertEqual(core.inDropped, extra)
     }
 }
+
+// MARK: - Parameter descriptions and state migration
+
+/// `LfoParamDescriptors.all` is the one list of what the plug-in publishes: the Audio Unit builds its
+/// tree from it and the VST3 reads it through the C interface. Identifiers and addresses are saved
+/// by hosts, so they are spelled out here.
+final class LfoParamDescriptorTests: XCTestCase {
+
+    private let all = LfoParamDescriptors.all
+
+    func testEveryPublishedParameterIsListedOnceWithinTheAddressSpace() {
+        XCTAssertEqual(all.count, 96)
+        XCTAssertEqual(Set(all.map(\.address)).count, all.count, "addresses are unique")
+        XCTAssertEqual(Set(all.map(\.identifier)).count, all.count, "identifiers are unique")
+        XCTAssertTrue(all.allSatisfy { Int($0.address) < LfoParamAddress.count })
+    }
+
+    /// The identifiers and addresses of the header and the footer, and of the first and last lfo.
+    func testFrozenIdentifiersAndAddresses() {
+        let header = all.prefix(6).map { "\($0.identifier)@\($0.address)" }
+        XCTAssertEqual(header, ["device@0", "clockMode@1", "fixedBpm@3", "fixedBeats@6", "fixedUnit@7", "clockRatio@2"])
+        let footer = all.suffix(2).map { "\($0.identifier)@\($0.address)" }
+        XCTAssertEqual(footer, ["whenStopped@4", "onStop@5"])
+        let lfo1 = all.filter { $0.groupId == "lfo1" }.map { "\($0.identifier)@\($0.address)" }
+        XCTAssertEqual(lfo1, ["lfo1On@100", "lfo1Track@101", "lfo1Invert@107", "lfo1Param@102", "lfo1ParamTX6@110",
+                              "lfo1ParamTP7@111", "lfo1Wave@103", "lfo1Rate@104", "lfo1Mode@108", "lfo1Center@105",
+                              "lfo1Depth@106"])
+        let lfo8 = all.filter { $0.groupId == "lfo8" }
+        XCTAssertEqual(lfo8.first?.address, 240)
+        XCTAssertEqual(lfo8.last?.address, 246)
+        XCTAssertEqual(Set(all.compactMap(\.groupId)), Set((1...8).map { "lfo\($0)" } + ["stop"]))
+    }
+
+    /// Loose parameters come first, then the groups, each contiguous and in order.
+    func testLooseParametersThenContiguousGroups() {
+        var seen: [String] = []
+        for d in all {
+            guard let g = d.groupId else { XCTAssertTrue(seen.isEmpty, "\(d.identifier) is loose but follows a group"); continue }
+            if seen.last != g { XCTAssertFalse(seen.contains(g), "\(g) is split"); seen.append(g) }
+        }
+        XCTAssertEqual(seen, (1...8).map { "lfo\($0)" } + ["stop"])
+    }
+
+    func testMenusAndNumbersAreWellFormed() {
+        for d in all {
+            if d.isMenu {
+                XCTAssertEqual(d.min, 0, d.identifier)
+                XCTAssertEqual(d.max, Float(d.strings.count - 1), d.identifier)
+                XCTAssertEqual(d.unit, .indexed, d.identifier)
+            } else {
+                XCTAssertLessThan(d.min, d.max, d.identifier)
+            }
+            let v = LfoParamDefaults.value(d.address)
+            XCTAssertGreaterThanOrEqual(v, d.min, "\(d.identifier) default")
+            XCTAssertLessThanOrEqual(v, d.max, "\(d.identifier) default")
+        }
+        let bpm = all.first { $0.identifier == "fixedBpm" }!
+        XCTAssertEqual(bpm.unit, .bpm)
+        XCTAssertEqual(bpm.min, Float(TempoLimits.min))
+        XCTAssertEqual(bpm.max, Float(TempoLimits.max))
+        XCTAssertEqual(all.first { $0.identifier == "lfo3Center" }.map { [$0.min, $0.max] }, [0, 99])
+        XCTAssertEqual(all.first { $0.identifier == "fixedBeats" }.map { [$0.min, $0.max] }, [1, 16])
+    }
+
+    /// A slot's three param menus carry each device's own list, and the value strings match the
+    /// names the panel shows.
+    func testParamMenusCarryEachDevicesList() {
+        for (device, id) in ["lfo2Param", "lfo2ParamTX6", "lfo2ParamTP7"].enumerated() {
+            let d = all.first { $0.identifier == id }!
+            XCTAssertEqual(d.strings, LfoParamNames.params(device: device), id)
+        }
+        XCTAssertEqual(all.first { $0.identifier == "lfo1Rate" }?.strings.count, 25)
+        XCTAssertEqual(all.first { $0.identifier == "lfo1Track" }?.strings, ["m", "1", "2", "3", "4", "5", "6"])
+    }
+}
+
+final class LfoStateMigrationTests: XCTestCase {
+
+    /// `migrate` is the Audio Unit setter's two blocks, moved: it must give what calling the pieces
+    /// by hand gives.
+    func testVersion1ClockIsConvertedAndParamsAreRemapped() {
+        var values: [UInt64: Float] = [LfoParamAddress.clockMode: 1, LfoParamAddress.clockRatio: 3,
+                                       LfoParamAddress.device: 0]
+        let slotParam = LfoParamAddress.slot(0, LfoParamAddress.Slot.param)
+        values[slotParam] = 4
+        let want = LfoStateMigration.clockFromV1(mode: 1, ratio: 3)
+        let wantParam = LfoStateMigration.param(fromVersion: 1, device: 0, index: 4)
+        LfoStateMigration.migrate(&values, fromVersion: 1)
+        XCTAssertEqual(values[LfoParamAddress.clockMode], want.choice)
+        XCTAssertEqual(values[LfoParamAddress.clockRatio], want.ratio)
+        XCTAssertEqual(values[slotParam], wantParam)
+    }
+
+    func testCurrentVersionIsLeftAlone() {
+        let original: [UInt64: Float] = [LfoParamAddress.clockMode: 2, LfoParamAddress.clockRatio: 5,
+                                         LfoParamAddress.slot(1, LfoParamAddress.Slot.param): 7]
+        var values = original
+        LfoStateMigration.migrate(&values, fromVersion: LfoStateMigration.currentVersion)
+        XCTAssertEqual(values, original)
+    }
+
+    /// A parameter the plug-in no longer offers is reset to its default and, on the device in
+    /// use, its slot is switched off (it could never drive anything).
+    func testAParameterThatNoLongerExistsSwitchesItsSlotOff() {
+        // Version 3 indexed the list without the OP-1's tempo; an index past the end is returned as is,
+        // so find one that maps to nothing by trying every saved index.
+        let slot = 2
+        let paramAddress = LfoParamAddress.slot(slot, LfoParamAddress.Slot.param)
+        let onAddress = LfoParamAddress.slot(slot, LfoParamAddress.Slot.on)
+        let all = LfoParamTable.devices[0].params
+        let gone = (0..<all.count).first { LfoStateMigration.param(fromVersion: 1, device: 0, index: Float($0)) == nil }
+        guard let gone else { return }   // every old entry still exists: nothing to switch off
+        var values: [UInt64: Float] = [LfoParamAddress.device: 0, paramAddress: Float(gone), onAddress: 1]
+        LfoStateMigration.migrate(&values, fromVersion: 1)
+        XCTAssertEqual(values[paramAddress], LfoParamDefaults.value(paramAddress))
+        XCTAssertEqual(values[onAddress], 0)
+    }
+}

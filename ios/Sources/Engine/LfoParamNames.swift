@@ -39,6 +39,83 @@ enum LfoParamNames {
     }
 }
 
+// MARK: - Parameter descriptions (off the render thread)
+
+/// One published parameter, as every host sees it. **The single list of what the plug-in exposes**:
+/// the Audio Unit builds its parameter tree from it (`LfoParameterTree`), and the VST3 shell reads
+/// it through the C interface, so the two cannot disagree. Identifiers and addresses are frozen
+/// (hosts save both); names, strings, grouping and order are free to change.
+struct LfoParamDescriptor: Equatable {
+    enum Unit: Equatable { case indexed, bpm, generic }
+
+    let identifier: String
+    let name: String
+    let address: UInt64
+    let min: Float
+    let max: Float
+    let unit: Unit
+    /// Value strings for a menu (value i is `strings[i]`); empty for a plain number.
+    let strings: [String]
+    /// The group it is listed under, if any ("lfo1"..., "stop").
+    let groupId: String?
+    let groupName: String?
+
+    var isMenu: Bool { !strings.isEmpty }
+}
+
+enum LfoParamDescriptors {
+    /// In the panel's order, so a host's generic view reads the same way: the header, the lfos,
+    /// the footer.
+    static let all: [LfoParamDescriptor] = {
+        var out: [LfoParamDescriptor] = []
+        func menu(_ id: String, _ name: String, _ address: UInt64, _ strings: [String],
+                  group: (String, String)? = nil) {
+            out.append(LfoParamDescriptor(identifier: id, name: name, address: address, min: 0,
+                                          max: Float(strings.count - 1), unit: .indexed, strings: strings,
+                                          groupId: group?.0, groupName: group?.1))
+        }
+        func number(_ id: String, _ name: String, _ address: UInt64, _ lo: Float, _ hi: Float,
+                    _ unit: LfoParamDescriptor.Unit, group: (String, String)? = nil) {
+            out.append(LfoParamDescriptor(identifier: id, name: name, address: address, min: lo, max: hi,
+                                          unit: unit, strings: [], groupId: group?.0, groupName: group?.1))
+        }
+
+        menu("device", "device", LfoParamAddress.device, LfoParamNames.devices)
+        menu("clockMode", "lfo clock", LfoParamAddress.clockMode, LfoParamNames.clockModes)
+        number("fixedBpm", "fixed bpm", LfoParamAddress.fixedBpm,
+               Float(TempoLimits.min), Float(TempoLimits.max), .bpm)
+        number("fixedBeats", "fixed signature beats", LfoParamAddress.fixedBeats, 1, 16, .indexed)
+        menu("fixedUnit", "fixed signature unit", LfoParamAddress.fixedUnit, LfoParamNames.fixedUnits)
+        menu("clockRatio", "multiplier", LfoParamAddress.clockRatio, LfoClockSettings.ratios.map(\.label))
+
+        typealias F = LfoParamAddress.Slot
+        for s in 0..<LfoKernel.capacity {
+            let n = s + 1
+            let g = ("lfo\(n)", "lfo \(n)")
+            let a = { LfoParamAddress.slot(s, $0) }
+            // The editor's order: on, track (whose second click inverts), param, wave, rate,
+            // mode, center, depth.
+            menu("lfo\(n)On", "\(n) on", a(F.on), ["off", "on"], group: g)
+            menu("lfo\(n)Track", "\(n) track", a(F.track), LfoParamNames.tracks, group: g)
+            menu("lfo\(n)Invert", "\(n) invert", a(F.invert), ["off", "on"], group: g)
+            menu("lfo\(n)Param", "\(n) op1 param", a(F.param), LfoParamNames.params(device: 0), group: g)
+            menu("lfo\(n)ParamTX6", "\(n) tx6 param", a(F.paramTX6), LfoParamNames.params(device: 1), group: g)
+            menu("lfo\(n)ParamTP7", "\(n) tp7 param", a(F.paramTP7), LfoParamNames.params(device: 2), group: g)
+            menu("lfo\(n)Wave", "\(n) wave", a(F.wave), LfoParamNames.waves, group: g)
+            menu("lfo\(n)Rate", "\(n) rate", a(F.rate), LfoParamNames.rates, group: g)
+            menu("lfo\(n)Mode", "\(n) mode", a(F.mode), LfoParamNames.modes, group: g)
+            number("lfo\(n)Center", "\(n) center", a(F.center), 0, 99, .generic, group: g)
+            number("lfo\(n)Depth", "\(n) depth", a(F.depth), 0, 99, .generic, group: g)
+        }
+        // A group, so it lists after the lfos as the panel's footer does: hosts list loose
+        // parameters before groups.
+        let stop = ("stop", "stop")
+        menu("whenStopped", "when stopped", LfoParamAddress.whenStopped, LfoParamNames.whenStopped, group: stop)
+        menu("onStop", "on stop", LfoParamAddress.onStop, LfoParamNames.onStop, group: stop)
+        return out
+    }()
+}
+
 // MARK: - Factory presets (off the render thread)
 
 /// The plug-in's factory presets, as complete parameter states. All are for the OP-1 Field.
@@ -144,5 +221,32 @@ enum LfoStateMigration {
         let i = Int(index.rounded())
         guard old.indices.contains(i) else { return index }
         return LfoParamTable.params[d].firstIndex { $0.id == old[i].id }.map(Float.init)
+    }
+
+    /// Bring a saved state's parameter values up to the current layout, in place. The Audio Unit's
+    /// state setter and the VST3's both call this, so a state means the same in either.
+    static func migrate(_ values: inout [UInt64: Float], fromVersion version: Int) {
+        if version < 2, let mode = values[LfoParamAddress.clockMode],
+           let ratio = values[LfoParamAddress.clockRatio] {
+            let clock = clockFromV1(mode: mode, ratio: ratio)
+            values[LfoParamAddress.clockMode] = clock.choice
+            values[LfoParamAddress.clockRatio] = clock.ratio
+        }
+        if version < 4 {   // param indices: see above
+            for slot in 0..<LfoKernel.capacity {
+                for device in LfoParamTable.devices.indices {
+                    let address = LfoParamAddress.slot(slot, LfoParamAddress.Slot.param(forDevice: device))
+                    guard let old = values[address] else { continue }
+                    if let new = param(fromVersion: version, device: device, index: old) {
+                        values[address] = new
+                    } else {
+                        values[address] = LfoParamDefaults.value(address)
+                        if device == Int(values[LfoParamAddress.device] ?? 0) {
+                            values[LfoParamAddress.slot(slot, LfoParamAddress.Slot.on)] = 0
+                        }
+                    }
+                }
+            }
+        }
     }
 }
