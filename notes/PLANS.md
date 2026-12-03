@@ -623,7 +623,7 @@ it):
 
 | Route | Reaches the OP-1? | Cost | Open question |
 |---|---|---|---|
-| **Max for Live MIDI device** (`.amxd`) | yes: a MIDI effect slot, `ctlout` | full rewrite of the LFO and the device tables in Max; buyers need Live Suite, or Standard plus the Max for Live add-on | timing at fast LFO rates |
+| **Max for Live MIDI device** (`.amxd`) | yes, on one channel; **several channels from one device is the known problem** (see E5) | full rewrite of the LFO and the device tables in Max; buyers need Live Suite, or Standard plus the Max for Live add-on | timing at fast LFO rates |
 | **VST3 instrument that emits MIDI** | yes, per Ableton's article: a second MIDI track takes "MIDI From" the plug-in's track (lower chooser: the plug-in), and its "MIDI To" is the device | C++ (JUCE): the kernel and device tables are rewritten, the panel redone; a second codebase | **Live merges all channels to one when routing track to track.** The OP-1's tracks are MIDI channels, so per-track CCs may collapse. The article says nothing about the hop to a hardware port |
 | **The Mac app as the sender** (no plug-in) | yes: Live sends MIDI clock over an IAC bus, the app follows it as slave and drives the device | none | follows the clock, not the playhead; the A5 "two senders" warning applies |
 
@@ -665,8 +665,16 @@ with the channels intact?
         that track's "MIDI To"): works in principle, untested beyond this probe. Eight tracks to
         set up for four OP-1 tracks, and the master needs a fifth pair. A heavy setup to ask of
         users.
-      - **Max for Live MIDI device**: sits in the MIDI effect slot and writes to the track's
-        output, so the channel is the device's to set; not tested, full rewrite.
+      - **Max for Live MIDI device**: sits in the MIDI effect slot. **Not the clean answer I first
+        wrote.** A Cycling '74 forum thread ("M4L: About multiple midi channel outputs in Ableton
+        Live", date not seen) says an M4L device "cannot" output to several channels and that
+        Cycling '74 support called it "a 100% Ableton issue"; an Ableton forum thread (Live 10.1/11
+        era) says M4L MIDI effects were forced to channel 1 between devices. Workarounds found
+        there, none tested here: the "MaxForLive Control Surface" API (multi-channel, but low
+        priority, so loose timing: probably fine for CCs); `[send]`/`[receive]` broadcast to
+        16 External Instrument devices that each pass one channel (works inside one track's
+        Instrument Rack); the community external `imp.midiout`; tagging each message with a CC
+        that names its channel, then one track per channel.
       - **Mac app as clock slave**: no plug-in, nothing to build.
       The probe itself should be deleted once this is decided.
 
