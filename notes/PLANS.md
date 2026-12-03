@@ -676,7 +676,9 @@ with the channels intact?
       port: leave the device's "Track" output switch **off** in Live's MIDI Ports, or Live and the
       plug-in both write to it); the plug-in must find the right port itself (a port picker in the
       panel); and the probe ignores the transport, so the LFO clock from the host is untested.
-- [ ] E5 🙋 Decide. E6 makes the first option below the one to beat. What the result leaves:
+- [ ] E5 🙋 Decide. What the results leave:
+      - **One VST3 that sends straight to the device's CoreMIDI port (E6):** the leading option now:
+        one plug-in, all channels. Needs the timing and the real-device checks listed under E6.
       - **One VST3 instance per OP-1 track, each with its own receiver track** (Ch. 1-4 fixed in
         that track's "MIDI To"): works in principle, untested beyond this probe. Eight tracks to
         set up for four OP-1 tracks, and the master needs a fifth pair. A heavy setup to ask of
