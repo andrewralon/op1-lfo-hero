@@ -150,6 +150,11 @@ auval -v aumi olfh Arln     # expect: AU VALIDATION SUCCEEDED
 - `pluginkit -a <path>/OP1LFOHeroAU.appex` registers without launching; `pluginkit -mv -i
   com.andrewralon.op1-lfo-hero.mac.au` lists what is registered. Keep **one** registered copy of the
   codes on a Mac: remove an iOS ("Designed for iPad") copy or an older build with `pluginkit -r`.
+- **A host-level check beyond `auval`:** `tools/au-host/audiff.swift` hosts the registered plug-in the way a
+  host does (tempo, transport, notes in, a parameter change, a stop and restart, saved states of every
+  version) and writes everything observable to a text file. Run it against two builds (swap what is
+  registered with `pluginkit -r` / `-a`) and `diff` the files: it found nothing different between the build
+  before and the one after the neutral-events, shared-parameter-list and footer-menu changes.
 - **Re-run `auval` before believing a failure right after a rebuild.** The previous build's
   extension process can still answer (every parameter reads back 0, or "didn't find the
   component"); it passes on the next run.
