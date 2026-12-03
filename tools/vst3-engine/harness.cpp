@@ -54,15 +54,18 @@ int main() {
     CHECK(olfh_get(h, s0 + 5) == 50 && olfh_get(h, s0 + 6) == 40, "parameter events reach the stored values");
 
     // State: save, parse, and load into a fresh engine.
-    int need = olfh_state_save(h, "IAC Driver Bus 1", nullptr, 0);
+    int need = olfh_state_save(h, "IAC Driver Bus 1", 1, 2, nullptr, 0);
     std::vector<uint8_t> state(need);
-    CHECK(olfh_state_save(h, "IAC Driver Bus 1", state.data(), need) == need && need > 100, "state size %d", need);
+    CHECK(olfh_state_save(h, "IAC Driver Bus 1", 1, 2, state.data(), need) == need && need > 100, "state size %d", need);
     std::vector<double> pairs(2 * 512);
     int np = olfh_state_values(state.data(), need, pairs.data(), (int) pairs.size());
     char port[256]; olfh_state_port(state.data(), need, port, sizeof port);
     CHECK(!std::strcmp(port, "IAC Driver Bus 1"), "the chosen port round-trips through the state: '%s'", port);
-    int need2 = olfh_state_save(h, "", nullptr, 0); std::vector<uint8_t> s2(need2); olfh_state_save(h, "", s2.data(), need2);
+    int need2 = olfh_state_save(h, "", -1, -1, nullptr, 0); std::vector<uint8_t> s2(need2); olfh_state_save(h, "", -1, -1, s2.data(), need2);
     olfh_state_port(s2.data(), need2, port, sizeof port); CHECK(port[0] == 0, "no port saved when automatic");
+    CHECK(olfh_state_auto(state.data(), need) == 1, "the device-auto setting round-trips");
+    CHECK(olfh_state_auto(s2.data(), need2) == -1, "a state without it reports none (a state from before the setting)");
+    { std::vector<double> v2(2 * 512); int m = olfh_state_values(state.data(), need, v2.data(), (int) v2.size()); double dev = -1; for (int i = 0; i < m; ++i) if (v2[i * 2] == 0) dev = v2[i * 2 + 1]; CHECK(dev == 2, "the manual device is what is saved, not the engine's own: %g", dev); }
     CHECK(np == 96, "state holds the 96 published parameters: %d", np);
     OlfhHandle h2 = olfh_create();
     for (int i = 0; i < np; ++i) olfh_set(h2, (uint64_t) pairs[i * 2], (float) pairs[i * 2 + 1]);

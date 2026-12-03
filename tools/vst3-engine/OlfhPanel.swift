@@ -23,6 +23,11 @@ public typealias OlfhPortList = @convention(c) (UnsafeMutableRawPointer?, Unsafe
 /// The chosen port ("" = automatic).
 public typealias OlfhPortGet = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<CChar>?, Int32) -> Int32
 public typealias OlfhPortSet = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
+/// Device auto: bit 0 is whether auto is on; the rest is 0 if no device is seen, else 1 + the device seen.
+public typealias OlfhAutoState = @convention(c) (UnsafeMutableRawPointer?) -> Int32
+public typealias OlfhAutoSet = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void
+/// The port menu's "auto": 0 no port found, 1 + d device d's port found.
+public typealias OlfhPortAuto = @convention(c) (UnsafeMutableRawPointer?) -> Int32
 
 /// What the panel reads and writes.
 private final class VstPanelSource: LfoPanelSource {
@@ -34,12 +39,16 @@ private final class VstPanelSource: LfoPanelSource {
     private let portList: OlfhPortList
     private let portGet: OlfhPortGet
     private let portSet: OlfhPortSet
+    private let autoState: OlfhAutoState
+    private let autoSet: OlfhAutoSet
+    private let portAuto: OlfhPortAuto
     private var ports: [String] = []
     private var portsRead: Date = .distantPast
 
     init(engine: OlfhHandle?, ctx: UnsafeMutableRawPointer?, getValue: @escaping OlfhGetValue,
          setValue: @escaping OlfhSetValue, detailText: @escaping OlfhDetailText, portList: @escaping OlfhPortList,
-         portGet: @escaping OlfhPortGet, portSet: @escaping OlfhPortSet) {
+         portGet: @escaping OlfhPortGet, portSet: @escaping OlfhPortSet, autoState: @escaping OlfhAutoState,
+         autoSet: @escaping OlfhAutoSet, portAuto: @escaping OlfhPortAuto) {
         self.engine = engine
         self.ctx = ctx
         self.getValue = getValue
@@ -48,6 +57,9 @@ private final class VstPanelSource: LfoPanelSource {
         self.portList = portList
         self.portGet = portGet
         self.portSet = portSet
+        self.autoState = autoState
+        self.autoSet = autoSet
+        self.portAuto = portAuto
     }
 
     func value(_ address: UInt64) -> Float { getValue(ctx, address) }
@@ -79,6 +91,28 @@ private final class VstPanelSource: LfoPanelSource {
         LfoPanelStatus(alert: snapshot().running ? nil : "stopped", detail: text(detailText))
     }
 
+    /// "device": auto (read as "auto (tp7)" once a device is seen, whether or not auto is chosen) or one of the three.
+    var deviceMenu: LfoPanelMenu? {
+        let state = Int(autoState(ctx))
+        let autoOn = state & 1 != 0
+        let seen = state >> 1
+        let names = LfoParamNames.devices
+        let label = seen > 0 && seen - 1 < names.count ? "auto (\(names[seen - 1]))" : "auto"
+        let manual = min(max(Int(getValue(ctx, LfoParamAddress.device).rounded()), 0), names.count - 1)
+        return LfoPanelMenu(label: "device", options: [label] + names, selection: autoOn ? 0 : 1 + manual, width: 10) { [weak self] i in
+            guard let self else { return }
+            if i == 0 {
+                self.autoSet(self.ctx, 1)
+            } else {
+                self.autoSet(self.ctx, 0)
+                // A gesture the host can record, as every control in the panel.
+                self.setValue(self.ctx, LfoParamAddress.device, Float(i - 1), 1)
+                self.setValue(self.ctx, LfoParamAddress.device, Float(i - 1), 0)
+                self.setValue(self.ctx, LfoParamAddress.device, Float(i - 1), 2)
+            }
+        }
+    }
+
     /// "midi port": automatic, or one of the online destinations (listed at most once a second).
     var footerMenu: LfoPanelMenu? {
         if Date().timeIntervalSince(portsRead) > 1 {
@@ -86,16 +120,20 @@ private final class VstPanelSource: LfoPanelSource {
             portsRead = Date()
         }
         let chosen = text(portGet)
-        var options = ["auto"] + ports
+        // The first entry reads like the device menu's: "auto" when no port is found, "auto (tp7)" when one is.
+        let found = Int(portAuto(ctx))
+        let names = LfoParamNames.devices
+        let autoLabel = found > 0 && found - 1 < names.count ? "auto (\(names[found - 1]))" : "auto"
+        var options = [autoLabel] + ports
         var selection = 0
         if !chosen.isEmpty {
             if let i = ports.firstIndex(of: chosen) { selection = i + 1 }
             else { options.append(chosen); selection = options.count - 1 }   // chosen but not there now
         }
-        let names = options
+        let optionNames = options
         return LfoPanelMenu(label: "midi port", options: options, selection: selection, width: 16) { [weak self] i in
-            guard let self, names.indices.contains(i) else { return }
-            (i == 0 ? "" : names[i]).withCString { self.portSet(self.ctx, $0) }
+            guard let self, optionNames.indices.contains(i) else { return }
+            (i == 0 ? "" : optionNames[i]).withCString { self.portSet(self.ctx, $0) }
         }
     }
 }
@@ -136,10 +174,12 @@ public func olfh_panel_height() -> Int32 { Int32(LfoPanelView.preferredSize.heig
 @_cdecl("olfh_panel_create")
 public func olfh_panel_create(_ engine: OlfhHandle?, _ ctx: UnsafeMutableRawPointer?, _ getValue: OlfhGetValue,
                               _ setValue: OlfhSetValue, _ detailText: OlfhDetailText, _ ports: OlfhPortList,
-                              _ port: OlfhPortGet, _ setPort: OlfhPortSet) -> UnsafeMutableRawPointer {
+                              _ port: OlfhPortGet, _ setPort: OlfhPortSet, _ autoState: OlfhAutoState,
+                              _ autoSet: OlfhAutoSet, _ portAuto: OlfhPortAuto) -> UnsafeMutableRawPointer {
     MainActor.assumeIsolated {
         let source = VstPanelSource(engine: engine, ctx: ctx, getValue: getValue, setValue: setValue,
-                                    detailText: detailText, portList: ports, portGet: port, portSet: setPort)
+                                    detailText: detailText, portList: ports, portGet: port, portSet: setPort,
+                                    autoState: autoState, autoSet: autoSet, portAuto: portAuto)
         return Unmanaged.passRetained(OlfhPanelHost(source: source)).toOpaque()
     }
 }

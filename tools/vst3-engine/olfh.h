@@ -37,8 +37,9 @@ int32_t olfh_preset_name(int32_t i, char* buf, int32_t cap);
 int32_t olfh_preset_values(int32_t i, double* out, int32_t cap);   // (address, value) pairs
 
 // Saved state
-int32_t olfh_state_save(OlfhHandle, const char* port, uint8_t* buf, int32_t cap);   // port: this instance's chosen MIDI port, "" = automatic
+int32_t olfh_state_save(OlfhHandle, const char* port, int32_t autoDevice, int32_t manualDevice, uint8_t* buf, int32_t cap);   // port: this instance's chosen MIDI port, "" = automatic; autoDevice -1 = omit; manualDevice -1 = the engine's own
 int32_t olfh_state_port(const uint8_t* bytes, int32_t len, char* out, int32_t cap);  // the saved port (0 = none)
+int32_t olfh_state_auto(const uint8_t* bytes, int32_t len);                          // the saved device-auto: 1, 0, or -1 if none
 int32_t olfh_state_values(const uint8_t* bytes, int32_t len, double* out, int32_t cap);   // pairs; -1 if not a state
 
 // Devices
@@ -53,13 +54,19 @@ typedef int32_t (*OlfhDetailText)(void* ctx, char* buf, int32_t cap);           
 typedef int32_t (*OlfhPortList)(void* ctx, char* buf, int32_t cap);                      // the MIDI destinations, one name per line
 typedef int32_t (*OlfhPortGet)(void* ctx, char* buf, int32_t cap);                       // the chosen port (empty = automatic)
 typedef void (*OlfhPortSet)(void* ctx, const char* name);                                // choose a port ("" = automatic)
+typedef int32_t (*OlfhAutoState)(void* ctx);                                             // device auto: -1 off, 0 on and none found, 1+d on and device d found
+typedef void (*OlfhAutoSet)(void* ctx, int32_t on);                                      // turn device auto on or off
+typedef int32_t (*OlfhPortAuto)(void* ctx);                                              // the port menu's "auto": 0 = no port found, 1+d = device d's port found
 int32_t olfh_panel_width(void);
 int32_t olfh_panel_height(void);
 void* olfh_panel_create(OlfhHandle engine, void* ctx, OlfhGetValue get, OlfhSetValue set, OlfhDetailText detail,
-                        OlfhPortList ports, OlfhPortGet port, OlfhPortSet setPort);
+                        OlfhPortList ports, OlfhPortGet port, OlfhPortSet setPort, OlfhAutoState autoState, OlfhAutoSet setAuto, OlfhPortAuto portAuto);
 void olfh_panel_attach(void* panel, void* parentNSView);
 void olfh_panel_detach(void* panel);
 void olfh_panel_destroy(void* panel);
+
+// The device to drive (shared with the Audio Unit): by hand, or in auto the connected one
+int32_t olfh_resolve_device(int32_t autoOn, uint32_t foundMask, int32_t manual);
 
 // Tell the app a plug-in is sending to this device (not from the render thread)
 void olfh_presence_post(int32_t device);

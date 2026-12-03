@@ -209,19 +209,35 @@ public func olfh_preset_values(_ i: Int32, _ out: UnsafeMutablePointer<Double>?,
 // MARK: - Saved state
 
 /// The state as bytes: the same content as the Audio Unit's `fullState` (`op1lfohero.version` and
-/// `op1lfohero.params` by address), as JSON, so a state means the same in either, plus the shell's own
-/// `olfh.port` (the MIDI port this instance was told to use; empty = pick it by the device's name).
+/// `op1lfohero.params` by address), as JSON, so a state means the same in either, plus the shell's own keys:
+/// `olfh.port` (the MIDI port this instance was told to use; empty = pick it by the device's name) and
+/// `olfh.deviceAuto` (whether the device follows whichever one is connected; `autoDevice` < 0 omits it).
+/// `manualDevice` ≥ 0 saves that device instead of the engine's current one: under "auto" the engine's device
+/// is the detected one, and what should be restored is the last one chosen by hand.
 /// Returns the number of bytes (more than `cap` means it did not fit and nothing was written).
 @_cdecl("olfh_state_save")
-public func olfh_state_save(_ h: OlfhHandle, _ port: UnsafePointer<CChar>?, _ buf: UnsafeMutablePointer<UInt8>?, _ cap: Int32) -> Int32 {
+public func olfh_state_save(_ h: OlfhHandle, _ port: UnsafePointer<CChar>?, _ autoDevice: Int32, _ manualDevice: Int32,
+                            _ buf: UnsafeMutablePointer<UInt8>?, _ cap: Int32) -> Int32 {
     let core = instance(h).pointee.core
     var params: [String: NSNumber] = [:]
     for d in LfoParamDescriptors.all { params[String(d.address)] = NSNumber(value: core.pointee.value(d.address)) }
+    if manualDevice >= 0 { params[String(LfoParamAddress.device)] = NSNumber(value: manualDevice) }
     var state: [String: Any] = ["op1lfohero.version": LfoStateMigration.currentVersion, "op1lfohero.params": params]
     if let port, port.pointee != 0 { state["olfh.port"] = String(cString: port) }
+    if autoDevice >= 0 { state["olfh.deviceAuto"] = autoDevice != 0 }
     guard let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) else { return 0 }
     if let buf = buf, data.count <= Int(cap) { data.copyBytes(to: buf, count: data.count) }
     return Int32(data.count)
+}
+
+/// The saved `olfh.deviceAuto`: 1 or 0, or −1 if the state has none (a state from before the setting existed:
+/// it keeps the device it saved).
+@_cdecl("olfh_state_auto")
+public func olfh_state_auto(_ bytes: UnsafePointer<UInt8>?, _ len: Int32) -> Int32 {
+    guard let bytes = bytes, len > 0,
+          let root = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: Int(len)))) as? [String: Any],
+          let on = root["olfh.deviceAuto"] as? Bool else { return -1 }
+    return on ? 1 : 0
 }
 
 /// The `olfh.port` of a saved state, as UTF-8 in `out`; returns its length (0 = none saved).
@@ -286,4 +302,13 @@ public func olfh_device_token_count(_ device: Int32) -> Int32 {
 public func olfh_presence_post(_ device: Int32) {
     guard device >= 0, Int(device) < LfoParamTable.devices.count else { return }
     PluginPresence.post(device: LfoParamTable.devices[Int(device)].id)
+}
+
+// MARK: - Device auto
+
+/// The device to drive: by hand, or in "auto" the connected one (`LfoDeviceAuto.resolve`, shared with the
+/// Audio Unit). `foundMask` has bit d set when device d's port is found.
+@_cdecl("olfh_resolve_device")
+public func olfh_resolve_device(_ auto: Int32, _ foundMask: UInt32, _ manual: Int32) -> Int32 {
+    Int32(LfoDeviceAuto.resolve(auto: auto != 0, foundMask: foundMask, manual: Int(manual)))
 }

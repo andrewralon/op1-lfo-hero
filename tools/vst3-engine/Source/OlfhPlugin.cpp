@@ -140,6 +140,14 @@ ParamValue toNormalized(const Desc& d, double plain)
     return span <= 0 ? 0 : std::fmin(1.0, std::fmax(0.0, (plain - d.min) / span));
 }
 
+/// Which device the plug-in drives: the rule is shared with the Audio Unit (`LfoDeviceAuto.resolve`). By hand it is
+/// the device menu's choice. In "auto" it is the connected one. The processor and the controller both use it, from
+/// the same found-mask, so the panel shows the device that is really driven.
+int resolveDevice(bool autoOn, uint32_t foundMask, int manual)
+{
+    return (int) olfh_resolve_device(autoOn ? 1 : 0, foundMask, manual);
+}
+
 /// UTF-8 → the SDK's UTF-16 `String128` (the ratio labels contain "×").
 void toTChar(const std::string& s, TChar* out, int cap = 128)
 {
@@ -404,6 +412,13 @@ public:
             setPortChoice(fromTChar(name));
             return kResultOk;
         }
+        if (message != nullptr && std::strcmp(message->getMessageID(), "olfh.auto") == 0)
+        {
+            int64 on = 1;
+            message->getAttributes()->getInt("on", on);
+            autoDevice = on != 0;
+            return kResultOk;
+        }
         return AudioEffect::notify(message);
     }
 
@@ -452,6 +467,10 @@ public:
         const int n = olfh_state_values(bytes.data(), (int32_t) bytes.size(), pairs.data(), (int32_t) pairs.size());
         if (n < 0) return kResultFalse;
         for (int i = 0; i < n; ++i) olfh_set(engine, (uint64_t) pairs[i * 2], (float) pairs[i * 2 + 1]);
+        for (int i = 0; i < n; ++i)
+            if ((uint64_t) pairs[i * 2] == 0) manualDevice = (int) std::lround(pairs[i * 2 + 1]);
+        const int savedAuto = olfh_state_auto(bytes.data(), (int32_t) bytes.size());
+        autoDevice = savedAuto > 0;   // a state with none predates the setting: it keeps its device
         char port[512] = {0};
         olfh_state_port(bytes.data(), (int32_t) bytes.size(), port, sizeof(port));
         setPortChoice(port);
@@ -462,8 +481,8 @@ public:
     {
         if (stream == nullptr) return kResultFalse;
         const std::string port = getPortChoice();
-        std::vector<uint8_t> bytes((size_t) olfh_state_save(engine, port.c_str(), nullptr, 0));
-        if (olfh_state_save(engine, port.c_str(), bytes.data(), (int32_t) bytes.size()) != (int32_t) bytes.size()) return kResultFalse;
+        std::vector<uint8_t> bytes((size_t) olfh_state_save(engine, port.c_str(), autoDevice ? 1 : 0, manualDevice.load(), nullptr, 0));
+        if (olfh_state_save(engine, port.c_str(), autoDevice ? 1 : 0, manualDevice.load(), bytes.data(), (int32_t) bytes.size()) != (int32_t) bytes.size()) return kResultFalse;
         int32 wrote = 0;
         return stream->write(bytes.data(), (int32) bytes.size(), &wrote) == kResultOk && wrote == (int32) bytes.size() ? kResultOk : kResultFalse;
     }
@@ -501,10 +520,15 @@ public:
                     double pairs[2 * 512];
                     const int n2 = olfh_preset_values(index, pairs, 2 * 512);
                     for (int k = 0; k < n2 && count < capacity; ++k)
+                    {
                         olfh_pack_param(&packed[(size_t) count++ * 4], (uint64_t) pairs[k * 2], (float) pairs[k * 2 + 1]);
+                        if ((uint64_t) pairs[k * 2] == 0) manualDevice = (int) std::lround(pairs[k * 2 + 1]);
+                    }
+                    autoDevice = false;   // the factory presets are the OP-1's: they pick the OP-1
                 }
                 else if (const Desc* d = find(id))
                 {
+                    if (d->address == 0) manualDevice = (int) std::lround(toPlain(*d, v));
                     if (count < capacity)
                         olfh_pack_param(&packed[(size_t) count++ * 4], d->address, (float) toPlain(*d, v));
                 }
@@ -533,6 +557,14 @@ public:
                                    (uint8_t) (vel < 0 ? 0 : (vel > 127 ? 127 : vel)));
                 }
             }
+        }
+
+        // The device the engine drives: the chosen one, or in "auto" the one whose port is found. Only a change is sent
+        // (a device change rebuilds every slot).
+        {
+            const int wanted = resolveDevice(autoDevice, shared->portMask.load(), manualDevice.load());
+            if ((int) std::lround(olfh_get(engine, 0)) != wanted && count < capacity)
+                olfh_pack_param(&packed[(size_t) count++ * 4], 0, (float) wanted);
         }
 
         bool playing = false;
@@ -585,6 +617,8 @@ private:
     }
     std::mutex portMutex;
     std::string portChoice;                // "" = by the device's name
+    std::atomic<bool> autoDevice{true};    // the device follows whichever is connected (a state from before this setting: off)
+    std::atomic<int> manualDevice{0};      // the device chosen by hand: what "auto" falls back to, and what is saved
     std::shared_ptr<Engine> shared;        // made with the processor, shared with the controller
     OlfhHandle engine = nullptr;           // shared->h
     int64_t engineId = 0;
@@ -726,7 +760,46 @@ public:
     float panelValue(uint64_t address)
     {
         const Desc* d = find((ParamID) address);
-        return d == nullptr ? 0.f : (float) toPlain(*d, getParamNormalized((ParamID) address));
+        if (d == nullptr) return 0.f;
+        if (address == 0) return (float) effectiveDevice();   // under "auto", the device really being driven
+        return (float) toPlain(*d, getParamNormalized((ParamID) address));
+    }
+
+    /// The device menu's choice by hand (the controller's own parameter), and the device in use.
+    int manualDevice()
+    {
+        const Desc* d = find(0);
+        return d == nullptr ? 0 : (int) std::lround(toPlain(*d, getParamNormalized(0)));
+    }
+    int effectiveDevice() { return resolveDevice(autoDevice, engine ? engine->portMask.load() : 0u, manualDevice()); }
+
+    /// Bit 0: auto is on. The rest: 0 if no device is seen, else 1 + the device seen (so the menu can read
+    /// "auto (tp7)" whether or not auto is the choice).
+    int32_t panelAutoState()
+    {
+        const uint32_t mask = engine ? engine->portMask.load() : 0u;
+        const int seen = mask == 0 ? 0 : 1 + resolveDevice(true, mask, manualDevice());
+        return (int32_t) ((seen << 1) | (autoDevice ? 1 : 0));
+    }
+
+    /// The port menu's "auto": whether the device in use has a port, and which device.
+    int32_t panelPortAuto()
+    {
+        const int d = effectiveDevice();
+        const uint32_t mask = engine ? engine->portMask.load() : 0u;
+        return (mask & (1u << d)) != 0 ? 1 + d : 0;
+    }
+
+    void setAutoDevice(bool on)
+    {
+        autoDevice = on;
+        if (IMessage* msg = allocateMessage())
+        {
+            msg->setMessageID("olfh.auto");
+            msg->getAttributes()->setInt("on", on ? 1 : 0);
+            sendMessage(msg);
+            msg->release();
+        }
     }
 
     void panelSet(uint64_t address, float plain, int32_t event)
@@ -756,10 +829,12 @@ public:
     /// The footer's detail line: where the MIDI goes.
     std::string panelDetail()
     {
-        const int device = (int) std::lround(panelValue(0));
+        const int device = effectiveDevice();
         char token[64] = "device";
         olfh_device_token(device, 0, token, sizeof(token));
         const bool found = engine != nullptr && (engine->portMask.load() & (1u << device)) != 0;
+        // "auto" with nothing connected: say so, not which device it fell back to.
+        if (!found && autoDevice && portChoice.empty()) return "no device found";
         // Only a problem is said here: when the port is found, the panel's port menu shows which one.
         const std::string name = portChoice.empty() ? std::string(token) : portChoice;
         return found ? std::string() : std::string("no ") + name + " port found";
@@ -794,6 +869,7 @@ public:
         char port[512] = {0};
         olfh_state_port(bytes.data(), (int32_t) bytes.size(), port, sizeof(port));
         portChoice = port;
+        autoDevice = olfh_state_auto(bytes.data(), (int32_t) bytes.size()) > 0;
         return kResultOk;
     }
 
@@ -816,6 +892,7 @@ public:
             double pairs[2 * 512];
             const int n = olfh_preset_values(index, pairs, 2 * 512);
             for (int i = 0; i < n; ++i) applyPlain((uint64_t) pairs[i * 2], pairs[i * 2 + 1]);
+            autoDevice = false;   // the factory presets are the OP-1's, as the processor sees it too
         }
         return r;
     }
@@ -825,6 +902,7 @@ public:
 private:
     std::shared_ptr<Engine> engine;   // set by the processor's message
     std::string portChoice;           // "" = by the device's name; saved in the processor's state
+    bool autoDevice = true;           // the device follows whichever is connected (told to the processor, which saves it)
     std::unordered_set<ParamID> editing;
 
     void applyPlain(uint64_t address, double plain)
@@ -861,6 +939,9 @@ static int32_t portList(void*, char* buf, int32_t cap)
 }
 static int32_t portGet(void* ctx, char* buf, int32_t cap) { return copyOut(static_cast<OlfhController*>(ctx)->chosenPort(), buf, cap); }
 static void portSet(void* ctx, const char* name) { static_cast<OlfhController*>(ctx)->choosePort(name); }
+static int32_t autoState(void* ctx) { return static_cast<OlfhController*>(ctx)->panelAutoState(); }
+static void autoSet(void* ctx, int32_t on) { static_cast<OlfhController*>(ctx)->setAutoDevice(on != 0); }
+static int32_t portAuto(void* ctx) { return static_cast<OlfhController*>(ctx)->panelPortAuto(); }
 
 static ViewRect panelRect() { return ViewRect(0, 0, olfh_panel_width(), olfh_panel_height()); }
 
@@ -873,7 +954,7 @@ OlfhView::OlfhView(OlfhController* owner) : CPluginView(nullptr), controller(own
 tresult PLUGIN_API OlfhView::attached(void* parent, FIDString type)
 {
     destroyPanel();
-    panel = olfh_panel_create(controller->engineHandle(), controller, panelGet, panelSet, panelDetail, portList, portGet, portSet);
+    panel = olfh_panel_create(controller->engineHandle(), controller, panelGet, panelSet, panelDetail, portList, portGet, portSet, autoState, autoSet, portAuto);
     olfh_panel_attach(panel, parent);
     return CPluginView::attached(parent, type);
 }

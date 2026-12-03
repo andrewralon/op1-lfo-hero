@@ -15,6 +15,9 @@ static int32_t detail(void*, char* buf, int32_t cap) { const char* d = getenv("D
 static int32_t ports(void*, char* buf, int32_t cap) { return (int32_t) snprintf(buf, (size_t) cap, "IAC Driver Bus 1\nOP-1\nAkai Network - DAW Control\nAkai Network - MIDI"); }
 static int32_t portGet(void*, char* buf, int32_t cap) { const char* p = getenv("PORT"); return (int32_t) snprintf(buf, (size_t) cap, "%s", p ? p : "OP-1"); }
 static void portSet(void*, const char* name) { std::printf("port chosen: '%s'\n", name); }
+static int32_t autoState(void*) { const char* a = getenv("AUTO"); return a ? atoi(a) : 0; }   // bit 0: auto on; the rest: 0 none seen, else 1 + device
+static void autoSet(void*, int32_t on) { std::printf("auto: %d\n", on); }
+static int32_t portAuto(void*) { const char* a = getenv("PORTAUTO"); return a ? atoi(a) : 0; }
 
 int main(int argc, char** argv)
 {
@@ -26,7 +29,7 @@ int main(int argc, char** argv)
                                                     styleMask:NSWindowStyleMaskBorderless
                                                       backing:NSBackingStoreBuffered defer:NO];
         [win setReleasedWhenClosed:NO];
-        void* panel = olfh_panel_create(engine, nullptr, getV, setV, detail, ports, portGet, portSet);
+        void* panel = olfh_panel_create(engine, nullptr, getV, setV, detail, ports, portGet, portSet, autoState, autoSet, portAuto);
         olfh_panel_attach(panel, (__bridge void*) win.contentView);
         [win orderFront:nil];
 
