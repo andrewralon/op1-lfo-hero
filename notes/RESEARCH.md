@@ -1579,6 +1579,69 @@ final class DirectClockExperiment: @unchecked Sendable {
 }
 ```
 
+## Ableton Live: MIDI out of a VST3 plug-in (2026-12-02 / 2026-12-03)
+
+Measured in Live 12.2.7 (Suite) on macOS, with a throwaway JUCE 8.0.6 VST3 instrument
+(`tools/vst3-probe/`, on `feature/ableton-vst3-experiment`) and `tools/midi/anymidi` /
+`miditimes` as receivers. The plan and decision are in `PLANS.md` ("op1 lfo hero in Ableton Live",
+E1-E8); this section is the evidence.
+
+**Live cannot host the Audio Unit.** Live's plug-in index
+(`~/Library/Application Support/Ableton/Live Database/Live-files-*.db`, table `files`, column
+`device_id`) holds `au:audiofx` and `au:instr` entries and no MIDI-effect type at all, which
+matches `auval -a` minus its `aumi` entries. Live drops `aumi` components. (GeoShred shows up
+only because it also declares an `aumu`.) Ableton's own article says an AU has no MIDI out in
+Live; VST plug-ins may send MIDI to another track.
+
+**Routing through Live loses the channel.** A VST3 instrument's MIDI out, sent to a hardware port
+via a receiver track ("MIDI From" = the track *and the plug-in*, monitor In, "MIDI To" = the
+port), arrives on whatever the "MIDI To" channel chooser says (Ch. 1-16 or MPE, no "All
+Channels"). CCs sent on channels 1-4 arrived as all ch 1, all ch 1 (MPE), and all ch 2 (Ch. 2).
+Live merges channels on internal routing. The port's "Track" output switch (Settings → Link,
+Tempo & MIDI) must be on for it to be listed there.
+
+**A plug-in that opens the CoreMIDI port itself keeps every channel.** Raw `MIDISend` to the
+destination (no JUCE `MidiOutput`, which is not linked in and which forum posts say misbehaves
+from a VST3 in Live): CC 41-44 sent on channels 1-4 arrived on channels 1-4 (IAC, 96 of 96
+messages), and CC 10 (pan) with values 0 / 42 / 84 / 127 on channels 1-4 reached an OP-1 Field over
+USB-C, shown by the OP-1's own monitor as `CONTROL 01 10 0` … `CONTROL 04 10 127`. The port's
+"Track" switch in Live was off, so Live and the plug-in did not both write to it.
+
+**A VST3 instrument needs an event (MIDI) input bus or Live refuses it** ("plugin has instrument
+category, but no valid event input bus", in Live's `Log.txt`). JUCE: `acceptsMidi()` true and
+`NEEDS_MIDI_INPUT TRUE`, even if the plug-in ignores its input.
+
+**Host sync works.** `getPlayHead()->getPosition()` gives bpm, ppq and playing in Live. A CC on
+every 16th of the playhead came out at 125.00 ms spacing at 120 bpm with no skipped or repeated
+16th, and nothing was sent while stopped.
+
+**Timing of a direct send (receiver: IAC, mach time stamped on arrival; 120 bpm, 48 kHz):**
+
+| Live buffer | Live's output latency | send "now": spacing sd | timestamped: spacing sd | timestamped lands … vs Live-routed |
+|---|---|---|---|---|
+| 128 | 4.92 ms | 0.92 ms | 0.13 ms | 3.67 ms early |
+| 512 | 12.9 ms | 4.81 ms | 0.04 ms | 11.6 ms early |
+| 1024 | 23.6 ms | 7.45 ms | 0.05 ms | 22.2 ms early |
+
+- **Always timestamp the send** (`MIDISend` with `mach_absolute_time()` + the event's sample
+  offset in ns, converted to mach ticks). Sending from `processBlock` with timestamp 0 is
+  quantised to the audio block, so its jitter grows with the buffer (up to 7.5 ms sd at 1024).
+  The timestamped send is as steady as Live's own routing (sd at most 0.13 ms), and the IAC driver
+  honours the future timestamp.
+- **The gap to Live's routed MIDI is Live's own output-latency compensation**, not a cost of the
+  direct send: it is the output latency shown in Live's settings less about 1.3 ms at all three
+  sizes. Live delays its routed MIDI so it lines up with its audio; a direct send is not delayed,
+  so it lands that much early relative to Live's audio. The plug-in cannot read the host's
+  output latency, so exact alignment with Live's audio would need a user-set offset. For CC
+  automation to a hardware device it does not matter. The "about 11 ms" in the JUCE forum posts
+  is probably this effect seen from the other side.
+- Receivers: `tools/midi/miditimes <device> [seconds]` compares the paths from the same 16th
+  (matched by value) and reports spacing and relative offset.
+
+**Not measured:** the USB driver's own delay to a real device (the receiver was IAC, and the
+OP-1 transmits nothing back); loop, tempo changes and a stop in the middle of a run; the TX-6 and
+TP-7; Max for Live's channel limit (forum reports only, never run here).
+
 ## Open questions — answer on hardware
 
 - [ ] Do the pinned FX-bus channels (ch 8/9) actually land?

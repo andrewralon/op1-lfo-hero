@@ -720,11 +720,11 @@ with the channels intact?
         |---|---|---|---|---|
         | 128 | 4.92 ms | 0.92 ms | 0.13 ms | 3.67 ms early |
         | 512 | 12.9 ms | 4.81 ms | 0.04 ms | 11.6 ms early |
-        | 1024 | not read (about 23.5 by the pattern) | 7.45 ms | 0.05 ms | 22.2 ms early |
+        | 1024 | 23.6 ms | 7.45 ms | 0.05 ms | 22.2 ms early |
 
         The timestamped path is steady at every size (sd 0.13 ms or better, no skipped 16th). The
         "now" path gets worse with the buffer. The gap to Live's routed MIDI is the output latency
-        less about 1.3 ms, at all three sizes, which confirms it is Live's latency compensation
+        less about 1.3 ms (12.9 → 11.6, 4.92 → 3.67, 23.6 → 22.2), at all three sizes, which confirms it is Live's latency compensation
         and not a cost of the direct send. (A first 128 run read nothing: the wrong project was
         loaded.)
       - Not done: the real OP-1 over USB
