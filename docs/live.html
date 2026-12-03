@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>op1 lfo hero in ableton live</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+  <h1><a href="index.html"><img src="icon.png" class="app-icon" alt=""></a>op1 lfo hero in ableton live</h1>
+  <p class="tagline">the same midi lfos as the app, as a vst3 plug-in. live's tempo and playhead drive them, and they send straight to your <strong>op-1 field</strong>, <strong>tx-6</strong> or <strong>tp-7</strong>.</p>
+
+  <h2>what you need</h2>
+  <ul>
+    <li>a mac with macos 14 or later (apple silicon or intel)</li>
+    <li>ableton live 12 — the plug-in is a <code>vst3</code>. live cannot load the audio unit version that logic pro uses</li>
+    <li>your device connected by usb-c</li>
+  </ul>
+
+  <h2>install</h2>
+  <ul>
+    <li>open the disk image. drag <code>op1 lfo hero.vst3</code> onto the <code>vst3 folder</code> shortcut (it asks for your password). or copy it to <code>~/Library/Audio/Plug-Ins/VST3</code> yourself.</li>
+    <li>in live: <code>settings → plug-ins</code>, turn on <code>use vst3 plug-in system folders</code>, then rescan.</li>
+    <li>in the plug-ins browser, drag <code>op1 lfo hero</code> onto a <strong>midi track</strong>.</li>
+  </ul>
+
+  <h2>set it up</h2>
+  <ul>
+    <li><strong>turn the device's output <code>track</code> switch off</strong> in <code>settings → link, tempo &amp; midi</code>. the plug-in opens the device's midi port itself. if live writes to it too, the device hears both.</li>
+    <li>click the <strong>wrench</strong> on the device's title bar to open the panel. it is the same panel as the logic pro plug-in.</li>
+    <li>pick your <code>device</code> at the top left. the plug-in finds its midi port by name. unplug and replug it and the plug-in finds it again within a second.</li>
+    <li>press play. the lfos follow live's tempo and time signature. <code>lfo clock</code> chooses how: follow the project, a fixed tempo, or a multiple of it.</li>
+  </ul>
+
+  <h2>notes on the same track</h2>
+  <p>notes in a clip on the plug-in's track are passed to the device on the channel they arrive on, in time with the lfos. so one track can play the device and move its controls.</p>
+
+  <h2>automating a control</h2>
+  <p>live shows a plug-in's controls in its own strip, and for a plug-in with this many controls the strip starts empty. to automate one:</p>
+  <ul>
+    <li>click <code>configure</code> (the hand) on the device's title bar.</li>
+    <li>touch the control in the panel — for example an lfo's <code>center</code>.</li>
+    <li>it now appears in the strip, and in the track's automation list (press <code>a</code> in the arrangement).</li>
+  </ul>
+  <p>live draws a menu control as a slider with the value written under it. that is live, not the plug-in.</p>
+
+  <h2>good to know</h2>
+  <ul>
+    <li><strong>tested</strong> with an op-1 field over usb-c in live 12. the tx-6 and tp-7 use the same engine and midi tables as the app, but have not been tried in live yet.</li>
+    <li>the device never reports its state back, so the plug-in cannot read it. use <code>on stop</code> to choose whether the lfos hold their last value or return to rest.</li>
+    <li>a device switched off in live (the device on/off button) stops the lfos and sends nothing.</li>
+    <li>the app, when it runs on the same mac and is connected to the same device, warns that a plug-in is sending to it, so you do not run two lfos at once.</li>
+  </ul>
+
+  <h2>if something is off</h2>
+  <ul>
+    <li><strong>not in the list:</strong> rescan in <code>settings → plug-ins</code>. check <code>use vst3 plug-in system folders</code> is on.</li>
+    <li><strong>footer says <code>no op-1 port found</code>:</strong> the device's midi port is not visible to the mac. check the cable, and that the device is on.</li>
+    <li><strong>the device jumps or hears everything twice:</strong> the device's output <code>track</code> switch is on in live's midi settings. turn it off.</li>
+    <li><strong>nothing moves:</strong> the footer says <code>stopped</code> until live plays. press play, or set <code>when stopped</code> to free-run.</li>
+  </ul>
+
+  <footer>
+    <a href="index.html">op1 lfo hero</a> · <a href="support.html">support</a>
+  </footer>
+
+</body>
+
+</html>
