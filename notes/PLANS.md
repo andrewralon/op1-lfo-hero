@@ -889,7 +889,7 @@ hundred lines of C++ plus a few hundred of Swift glue.
         it (the AU panel's `.touch` / `.release` events are the same idea). Worth checking whether to
         publish fewer than 65 parameters to Live (for example by leaving the three per-device param
         menus as one visible menu), which would fill the panel automatically.
-- [~] V3 🤖 **MIDI output** (built 2026-12-03, **not yet tried by unplugging a device in Live**): find the port from the device profile's name tokens; a port picker
+- [x] V3 🤖 **MIDI output** (done 2026-12-03; unplug and replug tried in Live, below): find the port from the device profile's name tokens; a port picker
       saved in the state; hot-plug (unplugging leaves stale endpoints, see `tools/midi/README.md`);
       every send timestamped (now + the event's sample offset, as in E8); on stop, the existing
       hold / return-to-rest; post `PluginPresence` so the app's two-senders warning works.
@@ -906,6 +906,15 @@ hundred lines of C++ plus a few hundred of Swift glue.
       project builds in **Swift 5 language mode** (`SWIFT_VERSION = 5.0`); the library build now does too
       (Swift 6 rejected `PluginPresence`'s monitor class, and building the engine in a different mode
       than it ships in would have been the wrong fix). Not yet tried: save and reopen a set.
+      **V3 in Live (OP-1 over USB-C, unplugged for 11 s while playing):** the log says "device 0 port lost"
+      at 14:52:50 and "port found" at 14:53:01, the plug-in was not reloaded, and the presence posts
+      stopped for exactly that stretch and resumed the second the port came back. **Not verified:** that
+      the OP-1's monitor resumed (not reported). **Found and fixed on the way:** the first version posted
+      presence only when a message had gone out in the last second, but the engine sends a CC only when
+      its value changes, so a slow LFO left gaps of several seconds in the posts and the app's warning
+      (which expires after 3 s) would have flickered. It now follows the Audio Unit's rule: post for
+      the current device while the host is playing and something has been sent, or while something went
+      out in the last 3 s. That fix is built and validator-clean but **not yet seen in Live**.
 - [ ] V4 🤖 **Panel:** decouple `LfoPanelSource` from the AU type, host the SwiftUI panel in an
       `IPlugView` (`NSView`, resizing, Live's window rules), add the port picker, and a status
       line for Live: stopped, no port found, and "turn off this port's *Track* output in Live's

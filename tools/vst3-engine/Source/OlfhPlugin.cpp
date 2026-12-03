@@ -169,7 +169,7 @@ public:
         nsToMach = double(tb.denom) / double(tb.numer);
         MIDIClientCreate(CFSTR("op1 lfo hero"), nullptr, nullptr, &client);
         MIDIOutputPortCreate(client, CFSTR("out"), &port);
-        for (int d = 0; d < kMaxDevices; ++d) { dest[d] = 0; sent[d] = 0; announced[d] = 0; }
+        for (int d = 0; d < kMaxDevices; ++d) { dest[d] = 0; sent[d] = 0; lastSend[d] = 0; }
         rescan();
 
         queue = dispatch_queue_create("op1 lfo hero ports", DISPATCH_QUEUE_SERIAL);
@@ -202,6 +202,14 @@ public:
         MIDIPacketListAdd(list, sizeof(buf), pkt, whenTicks, (ByteCount) e[4], bytes);
         MIDISend(port, to, list);
         sent[device].fetch_add(1, std::memory_order_relaxed);
+        lastSend[device].store(mach_absolute_time(), std::memory_order_relaxed);
+    }
+
+    /// Render thread, once per block: which device this instance drives, and whether the host is playing.
+    void noteBlock(int device, bool playing)
+    {
+        currentDevice.store(device, std::memory_order_relaxed);
+        if (playing) playingMark.store(mach_absolute_time(), std::memory_order_relaxed);
     }
 
     bool found(int device) const { return device >= 0 && device < devices && dest[device].load() != 0; }
@@ -245,14 +253,20 @@ private:
         }
     }
 
+    /// Once a second: look for the ports again, and say "a plug-in is sending" for the device this
+    /// instance drives, as the Audio Unit does: while the host is playing and something has been
+    /// sent, or while something was sent in the last few seconds (a free-running LFO). Not only when
+    /// a message went out in the last second: a slow LFO's value can sit still for longer than that.
     void tick()
     {
         rescan();
-        for (int d = 0; d < devices; ++d)
-        {
-            const int64_t total = sent[d].load(std::memory_order_relaxed);
-            if (total != announced[d]) { announced[d] = total; olfh_presence_post(d); }
-        }
+        const uint64_t now = mach_absolute_time();
+        auto ticks = [this](double seconds) { return (uint64_t) (seconds * 1.0e9 * nsToMach); };
+        const int d = currentDevice.load(std::memory_order_relaxed);
+        if (d < 0 || d >= devices || dest[d].load() == 0 || sent[d].load() == 0) return;
+        const bool playing = now - playingMark.load(std::memory_order_relaxed) < ticks(1.5);
+        const bool recent = now - lastSend[d].load(std::memory_order_relaxed) < ticks(3.0);
+        if (playing || recent) olfh_presence_post(d);
     }
 
     const int devices;
@@ -261,7 +275,9 @@ private:
     double nsToMach = 1.0;
     std::atomic<MIDIEndpointRef> dest[kMaxDevices];
     std::atomic<int64_t> sent[kMaxDevices];
-    int64_t announced[kMaxDevices];        // the timer's own copy
+    std::atomic<uint64_t> lastSend[kMaxDevices];
+    std::atomic<int> currentDevice{0};
+    std::atomic<uint64_t> playingMark{0};
     dispatch_queue_t queue = nullptr;
     dispatch_source_t timer = nullptr;
 };
@@ -443,6 +459,7 @@ public:
 
         // To the current device's port, each message at its own moment.
         const int device = (int) std::lround(olfh_get(engine, 0));
+        router->noteBlock(device, playing);
         const uint64_t now = mach_absolute_time();
         for (int32_t i = 0, n = olfh_out_count(engine); i < n; ++i)
         {
