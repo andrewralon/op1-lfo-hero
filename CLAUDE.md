@@ -18,6 +18,7 @@ Auto-detected from the MIDI endpoint name, with a manual override in settings. S
 |---|---|---|
 | `ios/` | SwiftUI iOS app | **Main deliverable** — active development |
 | `ios/AUExtension/`, `ios/MacApp/` | The same LFOs as an Audio Unit MIDI effect for Logic Pro (macOS, plus iOS) | Shipped inside the iOS app's App Store record; see "Audio Unit plug-in" below |
+| `tools/vst3-engine/` | The same LFOs as a **VST3 for Ableton Live** (macOS): the shipping Swift engine behind a C interface in a C++ shell | Built, validated, tried in Live 12.2.7 on an OP-1, signed and notarized as a disk image; **not released**. See "Ableton Live plug-in" below |
 | `src/` | PyQt6 desktop app (macOS/Windows/Linux) | Reference — original implementation, not actively extended |
 | `src/web/` | Mobile remote-control web UI, served by `src/server.py` over local WiFi | Companion to the Python app, not standalone |
 
@@ -184,6 +185,65 @@ prints (`wrote <path>`). Copy the result to `/tmp/claude-ss/` with the other scr
 (automatic signing with the App Store Connect key; the iOS lanes keep using `match`). The Mac app
 has its own build numbers, but always the iOS app's version. The steps are in `notes/SHIPPING.md` ("Mac app
 and plug-in").
+
+## Ableton Live plug-in (VST3, `tools/vst3-engine/`)
+
+Live cannot host the Audio Unit (it lists no `aumi` plug-ins, and an AU has no MIDI out there), and Live merges
+every MIDI channel to one when it routes MIDI between tracks. So this is a **VST3 instrument** that opens the
+device's CoreMIDI port itself and sends straight to it, keeping all channels. The evidence, the measurements and
+every decision are in `notes/RESEARCH.md` ("Ableton Live: MIDI out of a VST3 plug-in") and `notes/PLANS.md` ("op1
+lfo hero in Ableton Live"). The user-facing page is `docs/live.html` (not linked from the home page until release).
+
+What it is: the **shipping Swift engine, not a rewrite** (`LfoRenderCore` and friends from `ios/Sources/Engine/`,
+compiled into a static library by `build.sh` together with the shared panel files), behind a C interface
+(`OlfhCAPI.swift`, `olfh.h`), driven by a thin C++ shell on the Steinberg VST3 SDK (MIT, v3.8.1, cloned into the
+ignored `build/vst3sdk`). One engine means the Logic and Live versions cannot disagree.
+
+| File | Role |
+|---|---|
+| `OlfhCAPI.swift`, `olfh.h` | the C interface: events in, MIDI out, the parameter list, presets, state, devices, presence |
+| `OlfhPanel.swift` | the shipping SwiftUI panel (`LfoPanelView`) in an `NSHostingView`; the MIDI port menu is its `footerMenu` |
+| `Source/OlfhPlugin.cpp` | processor, controller, view, and `PortRouter` (the CoreMIDI client, port and once-a-second rescan) |
+| `build.sh`, `CMakeLists.txt`, `package.sh` | library, plug-in, and the signed (and notarized, with credentials) disk image |
+| `harness.cpp`, `panel_smoke.mm` | host-less checks of the C interface, and the panel rendered off-screen to a PNG |
+
+Rules, because some of them are not obvious:
+
+- **Frozen at the first release**, like the AU: the VST3 class ids (in `OlfhPlugin.cpp`), the bundle identifier
+  `com.andrewralon.op1-lfo-hero.vst3`, the parameter ids (= the engine's addresses, the same as the AU's), the state
+  format (the AU's JSON plus `olfh.port`), preset order. Live sets store them.
+- **The parameter list is `LfoParamDescriptors.all`** (`LfoParamNames.swift`): the AU's tree and the VST3 both read
+  it. Never edit one side's copy. `LfoStateMigration.migrate` is the one state upgrade path. Names, strings,
+  grouping and order are free; identifiers and addresses are not.
+- **Swift 5 language mode** (`SWIFT_VERSION = 5.0`, as every shipping target), nonisolated by default. The library
+  build matches; Swift 6 rejects `PluginPresence`.
+- **The render thread never allocates, locks or waits**: `process()` reads atomics, uses buffers sized in the
+  constructor (a null `packed` crashed the SDK validator once), and calls `MIDISend`. Port lookup, presence posts
+  and rescans run on a timer. `olfh_set` takes a lock: never call it from `process()`.
+- **Timestamp every send** (`now` plus the event's sample offset). Sending with timestamp 0 is quantised to the audio
+  block (measured: up to 7.5 ms of jitter at a 1024 buffer). The USB driver honours a future timestamp.
+- **The shared panel stays host-neutral.** Anything only one host has goes through an optional hook that defaults to
+  nothing (`LfoPanelSource.footerMenu`). After touching `LfoPanelView.swift`, render the Mac app's own panel before
+  and after (`--panel-snapshot panel.png --stopped`) and compare the files byte for byte: the Logic panel must not
+  change by accident.
+- **Do not rebuild the plug-in a running Live has loaded** into its own folder. `package.sh` builds in
+  `build/cmake-dist` with the dev link off; a normal dev build (`build/cmake`) links itself into
+  `~/Library/Audio/Plug-Ins/VST3`.
+
+```bash
+cd tools/vst3-engine
+./build.sh && cmake -S . -B build/cmake -G Xcode && cmake --build build/cmake --config Release --target Op1LfoHero
+build/cmake/bin/Release/validator "build/cmake/VST3/Release/op1 lfo hero.vst3"     # expect: 47 tests passed
+clang++ -std=c++17 harness.cpp build/libolfh.a -L/usr/lib/swift -Wl,-rpath,/usr/lib/swift -o build/harness && build/harness
+./package.sh        # signed image; set NOTARY_PROFILE, or source ios/fastlane/.env, to notarize and staple
+```
+
+Testing it in Live: **restart Live after every rebuild**; **clear any automation on the track first** (a stepped
+"Device On" lane once looked like a bug); **turn the device's output "Track" switch off** in Live's MIDI ports (Live
+and the plug-in would both write to it); the OP-1 can be read with `tools/midi/anymidi` only when sending to IAC (it
+transmits nothing back; its own MIDI monitor screen is the proof of delivery). Live lists a plug-in's parameters for
+automation only after "Configure" (touch a control in the panel); with 96 parameters its own strip starts empty and a
+VST3 cannot draw there. `tools/midi/miditimes` and `futuresend` measure the timing and timestamps.
 
 ## Python desktop app (`src/`)
 

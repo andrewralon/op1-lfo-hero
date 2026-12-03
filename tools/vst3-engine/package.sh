@@ -36,7 +36,7 @@ echo "signed: $(codesign -dvv "$OUT/stage/op1 lfo hero.vst3" 2>&1 | sed -n 's/^A
 lipo -archs "$OUT/stage/op1 lfo hero.vst3/Contents/MacOS/op1 lfo hero"
 
 ln -s /Library/Audio/Plug-Ins/VST3 "$OUT/stage/vst3 folder"
-cp dist/install.txt "$OUT/stage/read me.txt"
+cp installer/install.txt "$OUT/stage/read me.txt"
 DMG="$OUT/op1-lfo-hero-$VERSION-vst3.dmg"
 hdiutil create -quiet -volname "op1 lfo hero" -srcfolder "$OUT/stage" -ov -format UDZO "$DMG"
 codesign --force --timestamp --sign "$IDENTITY" "$DMG"
