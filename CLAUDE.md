@@ -37,7 +37,7 @@ Build new features in `ios/` first. Treat `src/` as a reference for protocol/alg
   - `DeviceProfiles.swift` — the OP-1 / TX-6 / TP-7 profile literals (all CC numbers live here and nowhere else)
   - `LfoKernel.swift` — the real-time LFO kernel and render core used by the Audio Unit (and its parity tests); the app itself still runs `AutomationEngine`
     - `LfoRenderCore.render` has two entry points over one body: `events:` takes the Audio Unit's `AURenderEvent` list (converted into a fixed buffer of `LfoInEvent`s), `inEvents:count:` takes `LfoInEvent`s directly, for a host that is not an Audio Unit (the planned Ableton VST3, `notes/PLANS.md`). `LfoRenderCoreNeutralEventsTests` pins the two to identical output.
-  - `LfoParamNames.swift` — the plug-in's parameter names, value strings and factory presets; `LfoParamDescriptors.all` is the **one list of the 96 published parameters** (identifier, name, address, range, strings, group), which the Audio Unit's tree is built from and the VST3 shell reads; `LfoStateMigration.migrate` is the one state upgrade path
+  - `LfoParamNames.swift` — the plug-in's parameter names, value strings and factory presets; `LfoParamDescriptors.all` is the **one list of the 224 published parameters** (identifier, name, address, range, strings, group), which the Audio Unit's tree is built from and the VST3 shell reads; `LfoStateMigration.migrate` is the one state upgrade path
 - `UI/` — SwiftUI views, one file per major control: `TrackStripView`, `PanKnobView`, `VolumeFaderView`, `TransportView`, `LFOPanelView`, `WaveformView`, `SplashScreenView`, plus `Theme.swift` for shared colors/styles, `AppRootView` (the window's root, shared by the iOS and Mac apps) and `Platform.swift` (the few UIKit/AppKit names, under one name for both; put new iOS-only calls behind it or `#if os(iOS)`, since the Mac app compiles these files too)
 - `ios/UITests/` — XCUITest target
 
@@ -66,6 +66,14 @@ Changing any of these after a release breaks every saved host project:
 - **Component codes:** type `aumi`, subtype `olfh`, manufacturer `Arln`, name `andrew ralon: op1 lfo hero`
   (`AUExtension/Info.plist`). The Mac and iOS plug-ins use the same codes, so a Logic for iPad
   project opens on the Mac.
+- **Each device has its own set of LFOs** (state version 5): the OP-1's block of 8 slots is the original one
+  (addresses 100-259), the TX-6's starts at 300 and the TP-7's at 500, with the same 20-address stride and the same
+  offsets (`on`, `track`, `param`, ...). The engine builds only the active device's block; the others wait in the
+  parameter store. The TX-6 and TP-7 blocks start with every LFO **off**; the OP-1's keeps its three (the first factory
+  preset). Offsets 10 and 11 of the OP-1's block were the old per-device `param` (TX-6, TP-7): **no longer published**
+  (they would alias the new ones, and `auval` fails a plug-in whose published parameters share storage), kept only so
+  `LfoStateMigration` can read a state saved before. A state before version 5 had one shared set: migration copies it
+  into every device's block. Factory presets are the OP-1's and touch only its block.
 - **Parameter addresses and identifiers** (`LfoParamAddress`). Logic stores values by address, and
   through the AUv2 bridge `auval` reports IDs hashed from the identifier. Never renumber, and never
   change what a value at an address *means*: add a new address, or bump `op1lfohero.version` in
@@ -85,7 +93,7 @@ Changing any of these after a release breaks every saved host project:
   plug-in" in `notes/RESEARCH.md`). Adding one back shifts indices: migrate.
 
 **Saved state.** `fullState` holds every value by address under `op1lfohero.params`, plus
-`op1lfohero.version` (now 4); its setter migrates older versions (`LfoStateMigration`). It
+`op1lfohero.version` (now 5); its setter migrates older versions (`LfoStateMigration`). It
 deliberately **drops the base class's `data` key**: `AUAudioUnit` serialises that by the parameter
 tree's *layout*, and restoring it into a tree laid out differently (a parameter moved into a
 group) throws inside `setFullState`, which showed in Logic as a blank plug-in window. So the
