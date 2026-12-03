@@ -931,6 +931,36 @@ enum LfoParamDefaults {
 
 // MARK: - Render core
 
+/// One host event going into a render call, in a form that needs no host API: a parameter change
+/// or an incoming MIDI message. The Audio Unit converts its `AURenderEvent` list into these
+/// (`LfoRenderCore.render(sampleTime:timing:events:)`); another host's shell fills them directly
+/// (`render(sampleTime:timing:inEvents:count:)`), so the engine itself is host-neutral.
+struct LfoInEvent: Equatable {
+    static let kindParameter: UInt8 = 0
+    static let kindMIDI: UInt8 = 1
+
+    var kind: UInt8 = kindParameter
+    /// MIDI only: the absolute host sample time, "immediate" already resolved to a buffer offset.
+    var sampleTime: Int64 = 0
+    /// Parameter only: the frozen address (`LfoParamAddress`) and the new value.
+    var address: UInt64 = 0
+    var value: Float = 0
+    /// MIDI only: the message (at most three bytes), as passed through.
+    var length: UInt8 = 0
+    var status: UInt8 = 0
+    var data1: UInt8 = 0
+    var data2: UInt8 = 0
+
+    static func parameter(_ address: UInt64, _ value: Float) -> LfoInEvent {
+        LfoInEvent(kind: kindParameter, address: address, value: value)
+    }
+
+    static func midi(at sampleTime: Int64, length: Int, _ status: UInt8, _ data1: UInt8, _ data2: UInt8) -> LfoInEvent {
+        LfoInEvent(kind: kindMIDI, sampleTime: sampleTime, length: UInt8(min(max(length, 0), 3)),
+                   status: status, data1: data1, data2: data2)
+    }
+}
+
 /// One MIDI message leaving the plug-in, at an absolute host sample time.
 struct LfoOutEvent: Equatable {
     var sampleTime: Int64
@@ -979,9 +1009,13 @@ struct LfoRenderCore: ~Copyable {
 
     static let kernelCapacity = 1024
     static let outCapacity = 2048
+    /// Host events per buffer the Audio Unit path can convert (never expected to fill; counted).
+    static let inCapacity = 2048
     private(set) var outCount = 0
     /// Events that did not fit in this buffer's output (never expected; counted, not allocated).
     private(set) var dropped = 0
+    /// Host events the Audio Unit path could not convert for lack of room (never expected; counted).
+    private(set) var inDropped = 0
 
     private let raw: UnsafeMutablePointer<Float>          // render thread's parameter values
     private let mirror: UnsafeMutablePointer<Float>       // latest value from either side, for hosts/UI
@@ -993,6 +1027,7 @@ struct LfoRenderCore: ~Copyable {
     private let mailboxAny: UnsafeMutablePointer<Bool>
     private let kernelEvents: UnsafeMutablePointer<LfoKernelEvent>
     let out: UnsafeMutablePointer<LfoOutEvent>
+    private let inBuf: UnsafeMutablePointer<LfoInEvent>   // the AU path's converted host events
     /// Written at the end of every render for the plug-in panel; read with `displaySnapshot()`.
     /// Layout: [0] LFO beat, [1] LFO bpm, [2] running (0/1), [3 + slot] last value as 0…1 or −1.
     private let display: UnsafeMutablePointer<Double>
@@ -1015,6 +1050,7 @@ struct LfoRenderCore: ~Copyable {
         mailboxAny = .allocate(capacity: 1); mailboxAny.initialize(to: false)
         kernelEvents = .allocate(capacity: Self.kernelCapacity)
         out = .allocate(capacity: Self.outCapacity)
+        inBuf = .allocate(capacity: Self.inCapacity)
         display = .allocate(capacity: Self.displayCount)
         display.initialize(repeating: 0, count: Self.displayCount)
     }
@@ -1022,7 +1058,7 @@ struct LfoRenderCore: ~Copyable {
     deinit {
         raw.deallocate(); mirror.deallocate(); mailbox.deallocate(); mailboxFlags.deallocate()
         dirty.deallocate(); mailboxLock.deallocate(); mailboxAny.deallocate()
-        kernelEvents.deallocate(); out.deallocate(); display.deallocate()
+        kernelEvents.deallocate(); out.deallocate(); inBuf.deallocate(); display.deallocate()
     }
 
     // MARK: Any thread
@@ -1057,30 +1093,66 @@ struct LfoRenderCore: ~Copyable {
 
     // MARK: Render thread
 
-    /// Process one buffer. `events` is the host's render event list (parameter changes and
-    /// incoming MIDI, in time order). Afterwards `out[0..<outCount]` holds the MIDI to send:
-    /// the incoming MIDI passed through, and the LFO messages, merged in time order.
+    /// Process one buffer for the Audio Unit. `events` is the host's render event list (parameter
+    /// changes and incoming MIDI, in time order); it is converted to `LfoInEvent`s in a fixed
+    /// buffer and rendered by the host-neutral path below. Afterwards `out[0..<outCount]` holds
+    /// the MIDI to send: the incoming MIDI passed through, and the LFO messages, merged in time
+    /// order.
     @_noLocks
     mutating func render(sampleTime: Int64, timing: LfoHostTiming,
                          events: UnsafePointer<AURenderEvent>?) {
-        outCount = 0
-        drainMailbox()
-        var noteOn = false
-
-        // Parameter events. Applied at the start of the buffer, not at their sample offset:
-        // a parameter here is a setting, not audio, so sub-buffer timing does not matter.
+        var n = 0
         var e = events
         while let ev = e {
             switch ev.pointee.head.eventType {
             case .parameter, .parameterRamp:
-                apply(ev.pointee.parameter.parameterAddress, ev.pointee.parameter.value)
+                if n < Self.inCapacity {
+                    inBuf[n] = LfoInEvent.parameter(ev.pointee.parameter.parameterAddress, ev.pointee.parameter.value)
+                    n += 1
+                } else { inDropped += 1 }
             case .MIDI:
-                let m = ev.pointee.MIDI
-                if m.length >= 3, m.data.0 & 0xF0 == 0x90, m.data.2 > 0 { noteOn = true }
+                if n < Self.inCapacity {
+                    let m = ev.pointee.MIDI
+                    inBuf[n] = LfoInEvent.midi(at: Self.absolute(m.eventSampleTime, sampleTime),
+                                               length: Int(m.length), m.data.0, m.data.1, m.data.2)
+                    n += 1
+                } else { inDropped += 1 }
             default:
                 break
             }
             e = UnsafePointer(ev.pointee.head.next)
+        }
+        renderEvents(sampleTime: sampleTime, timing: timing, events: UnsafePointer(inBuf), count: n)
+    }
+
+    /// Process one buffer for any other host. `inEvents` (`count` of them, in time order) are the
+    /// parameter changes and incoming MIDI; MIDI sample times are absolute, like `sampleTime`.
+    /// Afterwards `out[0..<outCount]` is as above.
+    @_noLocks
+    mutating func render(sampleTime: Int64, timing: LfoHostTiming,
+                         inEvents: UnsafePointer<LfoInEvent>?, count: Int) {
+        renderEvents(sampleTime: sampleTime, timing: timing, events: inEvents, count: count)
+    }
+
+    @_noLocks
+    private mutating func renderEvents(sampleTime: Int64, timing: LfoHostTiming,
+                                       events: UnsafePointer<LfoInEvent>?, count: Int) {
+        outCount = 0
+        drainMailbox()
+        let n = events == nil ? 0 : (count < 0 ? 0 : count)
+        var noteOn = false
+
+        // Parameter events. Applied at the start of the buffer, not at their sample offset:
+        // a parameter here is a setting, not audio, so sub-buffer timing does not matter.
+        var i = 0
+        while i < n {
+            let ev = events.unsafelyUnwrapped[i]
+            if ev.kind == LfoInEvent.kindParameter {
+                apply(ev.address, ev.value)
+            } else if ev.length >= 3, ev.status & 0xF0 == 0x90, ev.data2 > 0 {
+                noteOn = true
+            }
+            i += 1
         }
         rebuild()
         // A note anywhere in this buffer starts the on-note one-shots (from the buffer's first
@@ -1094,21 +1166,23 @@ struct LfoRenderCore: ~Copyable {
 
         // Merge incoming MIDI (pass-through) with the kernel's events, both already in order.
         var k = 0
-        e = events
+        var m = 0
         while true {
             // Next incoming MIDI event, skipping everything else.
-            while let ev = e, ev.pointee.head.eventType != .MIDI { e = UnsafePointer(ev.pointee.head.next) }
-            let inTime: Int64? = e.map { Self.absolute($0.pointee.MIDI.eventSampleTime, sampleTime) }
-            let kTime: Int64? = k < sink.count ? sampleTime + Int64(kernelEvents[k].offset) : nil
-            if inTime == nil && kTime == nil { break }
-            if let t = inTime, kTime == nil || t <= kTime! {
-                let m = e!.pointee.MIDI
-                push(LfoOutEvent(sampleTime: t, length: UInt8(min(Int(m.length), 3)),
-                                 status: m.data.0, data1: m.data.1, data2: m.data.2))
-                e = UnsafePointer(e!.pointee.head.next)
+            while m < n, events.unsafelyUnwrapped[m].kind != LfoInEvent.kindMIDI { m += 1 }
+            let haveIn = m < n
+            let haveK = k < sink.count
+            if !haveIn && !haveK { break }
+            let inTime: Int64 = haveIn ? events.unsafelyUnwrapped[m].sampleTime : 0
+            let kTime: Int64 = haveK ? sampleTime + Int64(kernelEvents[k].offset) : 0
+            if haveIn && (!haveK || inTime <= kTime) {
+                let ev = events.unsafelyUnwrapped[m]
+                push(LfoOutEvent(sampleTime: inTime, length: ev.length,
+                                 status: ev.status, data1: ev.data1, data2: ev.data2))
+                m += 1
             } else {
                 let ke = kernelEvents[k]
-                push(LfoOutEvent(sampleTime: kTime!, length: 3,
+                push(LfoOutEvent(sampleTime: kTime, length: 3,
                                  status: ke.status, data1: ke.data1, data2: ke.data2))
                 k += 1
             }

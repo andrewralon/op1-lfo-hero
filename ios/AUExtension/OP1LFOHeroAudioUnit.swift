@@ -252,90 +252,55 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
                 values[address] = n.floatValue
             }
             let version = (newValue?["op1lfohero.version"] as? NSNumber)?.intValue ?? 1
-            if version < 2, let mode = values[LfoParamAddress.clockMode],
-               let ratio = values[LfoParamAddress.clockRatio] {
-                let clock = LfoStateMigration.clockFromV1(mode: mode, ratio: ratio)
-                values[LfoParamAddress.clockMode] = clock.choice
-                values[LfoParamAddress.clockRatio] = clock.ratio
-            }
-            if version < 4 {   // param indices: see LfoStateMigration
-                for slot in 0..<LfoKernel.capacity {
-                    for device in LfoParamTable.devices.indices {
-                        let address = LfoParamAddress.slot(slot, LfoParamAddress.Slot.param(forDevice: device))
-                        guard let old = values[address] else { continue }
-                        if let new = LfoStateMigration.param(fromVersion: version, device: device, index: old) {
-                            values[address] = new
-                        } else {
-                            values[address] = LfoParamDefaults.value(address)
-                            if device == Int(values[LfoParamAddress.device] ?? 0) {
-                                values[LfoParamAddress.slot(slot, LfoParamAddress.Slot.on)] = 0
-                            }
-                        }
-                    }
-                }
-            }
+            LfoStateMigration.migrate(&values, fromVersion: version)
             for (address, value) in values { tree.parameter(withAddress: address)?.value = value }
         }
     }
 }
 
 // MARK: - Parameter tree
-
-/// Identifiers are saved by some hosts alongside addresses: treat both as frozen.
+/// Identifiers are saved by some hosts alongside addresses: treat both as frozen. What the tree
+/// holds is `LfoParamDescriptors.all`, shared with the VST3, so this only turns it into AU objects.
 enum LfoParameterTree {
     static func make(core: UnsafeMutablePointer<LfoRenderCore>) -> AUParameterTree {
         let rw: AudioUnitParameterOptions = [.flag_IsReadable, .flag_IsWritable]
 
-        func menu(_ id: String, _ name: String, _ address: UInt64, _ strings: [String]) -> AUParameter {
-            AUParameterTree.createParameter(withIdentifier: id, name: name, address: address, min: 0,
-                                            max: AUValue(strings.count - 1), unit: .indexed, unitName: nil,
-                                            flags: rw, valueStrings: strings, dependentParameters: nil)
-        }
-        func number(_ id: String, _ name: String, _ address: UInt64, _ lo: AUValue, _ hi: AUValue,
-                    _ unit: AudioUnitParameterUnit) -> AUParameter {
-            AUParameterTree.createParameter(withIdentifier: id, name: name, address: address, min: lo, max: hi,
-                                            unit: unit, unitName: nil, flags: rw, valueStrings: nil,
-                                            dependentParameters: nil)
+        func parameter(_ d: LfoParamDescriptor) -> AUParameter {
+            if d.isMenu {
+                return AUParameterTree.createParameter(withIdentifier: d.identifier, name: d.name, address: d.address,
+                                                       min: 0, max: AUValue(d.strings.count - 1), unit: .indexed,
+                                                       unitName: nil, flags: rw, valueStrings: d.strings,
+                                                       dependentParameters: nil)
+            }
+            let unit: AudioUnitParameterUnit
+            switch d.unit {
+            case .indexed: unit = .indexed
+            case .bpm: unit = .BPM
+            case .generic: unit = .generic
+            }
+            return AUParameterTree.createParameter(withIdentifier: d.identifier, name: d.name, address: d.address,
+                                                   min: d.min, max: d.max, unit: unit, unitName: nil, flags: rw,
+                                                   valueStrings: nil, dependentParameters: nil)
         }
 
-        // In the panel's order, so a host's generic view (Logic: Controls) reads the same way:
-        // the header, the lfos, the footer. Only the order and names are free to change; the
-        // identifiers and addresses are frozen.
-        var nodes: [AUParameterNode] = [
-            menu("device", "device", LfoParamAddress.device, LfoParamNames.devices),
-            menu("clockMode", "lfo clock", LfoParamAddress.clockMode, LfoParamNames.clockModes),
-            number("fixedBpm", "fixed bpm", LfoParamAddress.fixedBpm,
-                   AUValue(TempoLimits.min), AUValue(TempoLimits.max), .BPM),
-            number("fixedBeats", "fixed signature beats", LfoParamAddress.fixedBeats, 1, 16, .indexed),
-            menu("fixedUnit", "fixed signature unit", LfoParamAddress.fixedUnit, LfoParamNames.fixedUnits),
-            menu("clockRatio", "multiplier", LfoParamAddress.clockRatio, LfoClockSettings.ratios.map(\.label)),
-        ]
-        typealias F = LfoParamAddress.Slot
-        for s in 0..<LfoKernel.capacity {
-            let n = s + 1
-            let a = { LfoParamAddress.slot(s, $0) }
-            // The editor's order: on, track (whose second click inverts), param, wave, rate,
-            // mode, center, depth.
-            nodes.append(AUParameterTree.createGroup(withIdentifier: "lfo\(n)", name: "lfo \(n)", children: [
-                menu("lfo\(n)On", "\(n) on", a(F.on), ["off", "on"]),
-                menu("lfo\(n)Track", "\(n) track", a(F.track), LfoParamNames.tracks),
-                menu("lfo\(n)Invert", "\(n) invert", a(F.invert), ["off", "on"]),
-                menu("lfo\(n)Param", "\(n) op1 param", a(F.param), LfoParamNames.params(device: 0)),
-                menu("lfo\(n)ParamTX6", "\(n) tx6 param", a(F.paramTX6), LfoParamNames.params(device: 1)),
-                menu("lfo\(n)ParamTP7", "\(n) tp7 param", a(F.paramTP7), LfoParamNames.params(device: 2)),
-                menu("lfo\(n)Wave", "\(n) wave", a(F.wave), LfoParamNames.waves),
-                menu("lfo\(n)Rate", "\(n) rate", a(F.rate), LfoParamNames.rates),
-                menu("lfo\(n)Mode", "\(n) mode", a(F.mode), LfoParamNames.modes),
-                number("lfo\(n)Center", "\(n) center", a(F.center), 0, 99, .generic),
-                number("lfo\(n)Depth", "\(n) depth", a(F.depth), 0, 99, .generic),
-            ]))
+        // Loose parameters first, then each group in the order it first appears: hosts list a
+        // tree's loose parameters before its groups.
+        var nodes: [AUParameterNode] = []
+        var groupOrder: [String] = []
+        var groupNames: [String: String] = [:]
+        var groupChildren: [String: [AUParameter]] = [:]
+        for d in LfoParamDescriptors.all {
+            if let g = d.groupId {
+                if groupChildren[g] == nil { groupOrder.append(g); groupNames[g] = d.groupName ?? g }
+                groupChildren[g, default: []].append(parameter(d))
+            } else {
+                nodes.append(parameter(d))
+            }
         }
-        // A group, so it lists after the lfos as the panel's footer does: hosts list a tree's
-        // loose parameters before its groups.
-        nodes.append(AUParameterTree.createGroup(withIdentifier: "stop", name: "stop", children: [
-            menu("whenStopped", "when stopped", LfoParamAddress.whenStopped, LfoParamNames.whenStopped),
-            menu("onStop", "on stop", LfoParamAddress.onStop, LfoParamNames.onStop),
-        ]))
+        for g in groupOrder {
+            nodes.append(AUParameterTree.createGroup(withIdentifier: g, name: groupNames[g] ?? g,
+                                                     children: groupChildren[g] ?? []))
+        }
 
         let tree = AUParameterTree.createTree(withChildren: nodes)
         // Defaults first, before any observer is attached (the core already holds them).
