@@ -265,3 +265,14 @@ public func olfh_device_token_count(_ device: Int32) -> Int32 {
     guard device >= 0, Int(device) < LfoParamTable.devices.count else { return 0 }
     return Int32(LfoParamTable.devices[Int(device)].nameTokens.count)
 }
+
+// MARK: - Presence
+
+/// Tells the app a plug-in is sending to `device` (the Darwin notification the app's "plug-in is
+/// sending" warning listens for, `PluginPresence`). Never from the render thread: the shell calls it
+/// once a second from its own timer while it is sending.
+@_cdecl("olfh_presence_post")
+public func olfh_presence_post(_ device: Int32) {
+    guard device >= 0, Int(device) < LfoParamTable.devices.count else { return }
+    PluginPresence.post(device: LfoParamTable.devices[Int(device)].id)
+}

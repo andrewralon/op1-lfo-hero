@@ -45,6 +45,9 @@ int32_t olfh_device_count(void);
 int32_t olfh_device_token_count(int32_t device);
 int32_t olfh_device_token(int32_t device, int32_t k, char* buf, int32_t cap);
 
+// Tell the app a plug-in is sending to this device (not from the render thread)
+void olfh_presence_post(int32_t device);
+
 #ifdef __cplusplus
 }
 

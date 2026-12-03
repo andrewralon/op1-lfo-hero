@@ -889,10 +889,23 @@ hundred lines of C++ plus a few hundred of Swift glue.
         it (the AU panel's `.touch` / `.release` events are the same idea). Worth checking whether to
         publish fewer than 65 parameters to Live (for example by leaving the three per-device param
         menus as one visible menu), which would fill the panel automatically.
-- [ ] V3 🤖 **MIDI output:** find the port from the device profile's name tokens; a port picker
+- [~] V3 🤖 **MIDI output** (built 2026-12-03, **not yet tried by unplugging a device in Live**): find the port from the device profile's name tokens; a port picker
       saved in the state; hot-plug (unplugging leaves stale endpoints, see `tools/midi/README.md`);
       every send timestamped (now + the event's sample offset, as in E8); on stop, the existing
       hold / return-to-rest; post `PluginPresence` so the app's two-senders warning works.
+      **V3 result so far:** `PortRouter` in the shell owns the CoreMIDI client and port and, once a
+      second on its own timer (never the render thread), looks for each of the three devices' ports again,
+      skipping offline endpoints, and posts `PluginPresence` for a device it has sent to since the last tick
+      (the app's two-senders warning). The render thread only reads an atomic endpoint and calls `MIDISend`.
+      CoreMIDI's own change notification was not used: it reaches only a thread with a run loop, which a
+      host may not give a plug-in. So an unplugged and replugged device is found again within a second,
+      with no reload (the unexplained first run of V0 was the port looked up once). The log says
+      "olfh: device N port found / lost" on each change.
+      **V2 in Live:** notes in a MIDI clip on the track reached the OP-1 (three notes, on channel 1), and the
+      device's own on/off switch stops and starts both the LFOs and the CCs. **Also found:** the shipping
+      project builds in **Swift 5 language mode** (`SWIFT_VERSION = 5.0`); the library build now does too
+      (Swift 6 rejected `PluginPresence`'s monitor class, and building the engine in a different mode
+      than it ships in would have been the wrong fix). Not yet tried: save and reopen a set.
 - [ ] V4 🤖 **Panel:** decouple `LfoPanelSource` from the AU type, host the SwiftUI panel in an
       `IPlugView` (`NSView`, resizing, Live's window rules), add the port picker, and a status
       line for Live: stopped, no port found, and "turn off this port's *Track* output in Live's

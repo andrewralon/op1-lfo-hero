@@ -19,11 +19,14 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMIDI/CoreMIDI.h>
+#include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
 #include <os/log.h>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -133,55 +136,6 @@ void toTChar(const std::string& s, TChar* out, int cap = 128)
 
 // MARK: - CoreMIDI out (as measured in the Live experiments, E6-E9)
 
-struct DirectOut
-{
-    MIDIClientRef client = 0;
-    MIDIPortRef port = 0;
-    MIDIEndpointRef dest = 0;
-    double nsToMach = 1.0;
-
-    /// The first destination whose display name contains any of `needles` (case-insensitive).
-    explicit DirectOut(const std::vector<std::string>& needles)
-    {
-        mach_timebase_info_data_t tb;
-        mach_timebase_info(&tb);
-        nsToMach = double(tb.denom) / double(tb.numer);
-        MIDIClientCreate(CFSTR("op1 lfo hero"), nullptr, nullptr, &client);
-        MIDIOutputPortCreate(client, CFSTR("out"), &port);
-        for (ItemCount i = 0; i < MIDIGetNumberOfDestinations() && dest == 0; ++i)
-        {
-            MIDIEndpointRef e = MIDIGetDestination(i);
-            CFStringRef name = nullptr;
-            MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &name);
-            if (name == nullptr) continue;
-            for (const auto& needle : needles)
-            {
-                CFStringRef want = CFStringCreateWithCString(nullptr, needle.c_str(), kCFStringEncodingUTF8);
-                if (CFStringFindWithOptions(name, want, CFRangeMake(0, CFStringGetLength(name)), kCFCompareCaseInsensitive, nullptr))
-                    dest = e;
-                CFRelease(want);
-                if (dest != 0) break;
-            }
-            CFRelease(name);
-        }
-    }
-    ~DirectOut()
-    {
-        if (port) MIDIPortDispose(port);
-        if (client) MIDIClientDispose(client);
-    }
-    bool ok() const { return dest != 0; }
-    void send(const int64_t* e, uint64_t whenTicks) const
-    {
-        const Byte bytes[3] = { (Byte) e[1], (Byte) e[2], (Byte) e[3] };
-        Byte buf[64];
-        auto* list = reinterpret_cast<MIDIPacketList*>(buf);
-        auto* pkt = MIDIPacketListInit(list);
-        MIDIPacketListAdd(list, sizeof(buf), pkt, whenTicks, (ByteCount) e[4], bytes);
-        MIDISend(port, dest, list);
-    }
-};
-
 std::vector<std::string> portNeedles(int device)
 {
     if (const char* want = std::getenv("OLFH_PORT")) return { want };
@@ -194,6 +148,123 @@ std::vector<std::string> portNeedles(int device)
     }
     return out;
 }
+
+/// Owns the MIDI client and output port, and keeps track of where each device's port is.
+///
+/// Nothing here is touched by the render thread except `send`, which reads an atomic and calls
+/// `MIDISend`. Everything else runs on a background timer once a second: it looks for each device's
+/// port again (so an unplugged and replugged device, or one switched on after the host started, is
+/// found without reloading the plug-in; CoreMIDI's own change notification only reaches a thread with a
+/// run loop, which a host may not give us), skips offline endpoints (unplugging leaves stale
+/// same-named ones behind), and tells the app a plug-in is sending (`PluginPresence`).
+class PortRouter
+{
+public:
+    static constexpr int kMaxDevices = 8;
+
+    PortRouter() : devices(std::min((int) olfh_device_count(), (int) kMaxDevices))
+    {
+        mach_timebase_info_data_t tb;
+        mach_timebase_info(&tb);
+        nsToMach = double(tb.denom) / double(tb.numer);
+        MIDIClientCreate(CFSTR("op1 lfo hero"), nullptr, nullptr, &client);
+        MIDIOutputPortCreate(client, CFSTR("out"), &port);
+        for (int d = 0; d < kMaxDevices; ++d) { dest[d] = 0; sent[d] = 0; announced[d] = 0; }
+        rescan();
+
+        queue = dispatch_queue_create("op1 lfo hero ports", DISPATCH_QUEUE_SERIAL);
+        timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 10);
+        dispatch_source_set_event_handler(timer, ^{ this->tick(); });
+        dispatch_resume(timer);
+    }
+
+    ~PortRouter()
+    {
+        dispatch_source_cancel(timer);
+        dispatch_sync(queue, ^{});   // a tick in flight finishes before anything is torn down
+        dispatch_release(timer);
+        dispatch_release(queue);
+        if (port) MIDIPortDispose(port);
+        if (client) MIDIClientDispose(client);
+    }
+
+    /// Render thread. One message, at `now + offsetNs`.
+    void send(int device, const int64_t* e, uint64_t whenTicks)
+    {
+        if (device < 0 || device >= devices) return;
+        const MIDIEndpointRef to = dest[device].load(std::memory_order_relaxed);
+        if (to == 0) return;
+        const Byte bytes[3] = { (Byte) e[1], (Byte) e[2], (Byte) e[3] };
+        Byte buf[64];
+        auto* list = reinterpret_cast<MIDIPacketList*>(buf);
+        auto* pkt = MIDIPacketListInit(list);
+        MIDIPacketListAdd(list, sizeof(buf), pkt, whenTicks, (ByteCount) e[4], bytes);
+        MIDISend(port, to, list);
+        sent[device].fetch_add(1, std::memory_order_relaxed);
+    }
+
+    bool found(int device) const { return device >= 0 && device < devices && dest[device].load() != 0; }
+    double ticksPerNs() const { return nsToMach; }
+
+private:
+    /// The first online destination whose display name contains any of `needles`.
+    static MIDIEndpointRef findDestination(const std::vector<std::string>& needles)
+    {
+        for (ItemCount i = 0; i < MIDIGetNumberOfDestinations(); ++i)
+        {
+            MIDIEndpointRef e = MIDIGetDestination(i);
+            SInt32 offline = 0;
+            MIDIObjectGetIntegerProperty(e, kMIDIPropertyOffline, &offline);
+            if (offline != 0) continue;
+            CFStringRef name = nullptr;
+            MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &name);
+            if (name == nullptr) continue;
+            bool hit = false;
+            for (const auto& needle : needles)
+            {
+                CFStringRef want = CFStringCreateWithCString(nullptr, needle.c_str(), kCFStringEncodingUTF8);
+                hit = CFStringFindWithOptions(name, want, CFRangeMake(0, CFStringGetLength(name)), kCFCompareCaseInsensitive, nullptr);
+                CFRelease(want);
+                if (hit) break;
+            }
+            CFRelease(name);
+            if (hit) return e;
+        }
+        return 0;
+    }
+
+    void rescan()
+    {
+        for (int d = 0; d < devices; ++d)
+        {
+            const MIDIEndpointRef now = findDestination(portNeedles(d));
+            const MIDIEndpointRef before = dest[d].exchange(now);
+            if (now != before)
+                os_log(OS_LOG_DEFAULT, "olfh: device %d port %{public}s", d, now != 0 ? "found" : "lost");
+        }
+    }
+
+    void tick()
+    {
+        rescan();
+        for (int d = 0; d < devices; ++d)
+        {
+            const int64_t total = sent[d].load(std::memory_order_relaxed);
+            if (total != announced[d]) { announced[d] = total; olfh_presence_post(d); }
+        }
+    }
+
+    const int devices;
+    MIDIClientRef client = 0;
+    MIDIPortRef port = 0;
+    double nsToMach = 1.0;
+    std::atomic<MIDIEndpointRef> dest[kMaxDevices];
+    std::atomic<int64_t> sent[kMaxDevices];
+    int64_t announced[kMaxDevices];        // the timer's own copy
+    dispatch_queue_t queue = nullptr;
+    dispatch_source_t timer = nullptr;
+};
 
 /// All bytes of a stream.
 std::vector<uint8_t> readAll(IBStream* stream)
@@ -236,18 +307,13 @@ public:
         {
             engine = olfh_create();
             packed.assign((size_t) olfh_event_capacity() * 4, 0);
-            for (int d = 0, n = olfh_device_count(); d < n; ++d)
-            {
-                outs.push_back(new DirectOut(portNeedles(d)));
-                os_log(OS_LOG_DEFAULT, "olfh: device %d port found=%d", d, (int) outs.back()->ok());
-            }
+            router = std::make_unique<PortRouter>();
             for (const auto& pending : restored) olfh_set(engine, (uint64_t) pending.first, (float) pending.second);
             restored.clear();
         }
         else if (!state && engine != nullptr)
         {
-            for (auto* o : outs) delete o;
-            outs.clear();
+            router.reset();
             olfh_destroy(engine);
             engine = nullptr;
         }
@@ -376,21 +442,16 @@ public:
                     beatsPerBar, meterBeat, barStart, packed.data(), count);
 
         // To the current device's port, each message at its own moment.
-        int device = (int) std::lround(olfh_get(engine, 0));
-        if (device < 0 || device >= (int) outs.size()) device = 0;
-        if (device < (int) outs.size() && outs[(size_t) device]->ok())
+        const int device = (int) std::lround(olfh_get(engine, 0));
+        const uint64_t now = mach_absolute_time();
+        for (int32_t i = 0, n = olfh_out_count(engine); i < n; ++i)
         {
-            const DirectOut& out = *outs[(size_t) device];
-            const uint64_t now = mach_absolute_time();
-            for (int32_t i = 0, n = olfh_out_count(engine); i < n; ++i)
-            {
-                int64_t e[5];
-                olfh_out_get(engine, i, e);
-                int64_t offset = e[0] - sampleCounter;
-                if (offset < 0) offset = 0;
-                const double ns = 1.0e9 * (double) offset / sampleRate;
-                out.send(e, now + (uint64_t) (ns * out.nsToMach));
-            }
+            int64_t e[5];
+            olfh_out_get(engine, i, e);
+            int64_t offset = e[0] - sampleCounter;
+            if (offset < 0) offset = 0;
+            const double ns = 1.0e9 * (double) offset / sampleRate;
+            router->send(device, e, now + (uint64_t) (ns * router->ticksPerNs()));
         }
         sampleCounter += data.numSamples;
         return kResultOk;
@@ -400,7 +461,7 @@ public:
 
 private:
     OlfhHandle engine = nullptr;
-    std::vector<DirectOut*> outs;          // one per device, found when activated
+    std::unique_ptr<PortRouter> router;    // the MIDI port, kept up to date off the render thread
     std::vector<int64_t> packed;           // the host's events for one block, preallocated
     std::vector<std::pair<uint64_t, double>> restored;   // a state set before activation
     double sampleRate = 44100.0;
