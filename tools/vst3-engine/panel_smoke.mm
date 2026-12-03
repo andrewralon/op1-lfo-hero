@@ -11,9 +11,9 @@ static int edits = 0, touches = 0, releases = 0;
 
 static float getV(void*, uint64_t a) { return olfh_get(engine, a); }
 static void setV(void*, uint64_t a, float v, int32_t ev) { olfh_set(engine, a, v); ++edits; if (ev == 1) ++touches; if (ev == 2) ++releases; }
-static int32_t detail(void*, char* buf, int32_t cap) { return (int32_t) snprintf(buf, (size_t) cap, "midi out: op-1 (smoke test)"); }
-static int32_t ports(void*, char* buf, int32_t cap) { return (int32_t) snprintf(buf, (size_t) cap, "OP-1\nIAC Driver Bus 1"); }
-static int32_t portGet(void*, char* buf, int32_t cap) { return (int32_t) snprintf(buf, (size_t) cap, "OP-1"); }
+static int32_t detail(void*, char* buf, int32_t cap) { const char* d = getenv("DETAIL"); return (int32_t) snprintf(buf, (size_t) cap, "%s", d ? d : ""); }
+static int32_t ports(void*, char* buf, int32_t cap) { return (int32_t) snprintf(buf, (size_t) cap, "IAC Driver Bus 1\nOP-1\nAkai Network - DAW Control\nAkai Network - MIDI"); }
+static int32_t portGet(void*, char* buf, int32_t cap) { const char* p = getenv("PORT"); return (int32_t) snprintf(buf, (size_t) cap, "%s", p ? p : "OP-1"); }
 static void portSet(void*, const char* name) { std::printf("port chosen: '%s'\n", name); }
 
 int main(int argc, char** argv)
@@ -34,7 +34,7 @@ int main(int argc, char** argv)
         long long t = 0;
         for (int i = 0; i < 90; ++i) {
             for (int b = 0; b < 4; ++b, t += 512)
-                olfh_render(engine, t, true, t / 48000.0 * 2.0, 120, 48000, 512, 4, 1, 0, nullptr, 0);
+                olfh_render(engine, t, getenv("STOPPED") == nullptr, t / 48000.0 * 2.0, 120, 48000, 512, 4, 1, 0, nullptr, 0);
             [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
         }
 

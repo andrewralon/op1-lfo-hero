@@ -760,8 +760,9 @@ public:
         char token[64] = "device";
         olfh_device_token(device, 0, token, sizeof(token));
         const bool found = engine != nullptr && (engine->portMask.load() & (1u << device)) != 0;
+        // Only a problem is said here: when the port is found, the panel's port menu shows which one.
         const std::string name = portChoice.empty() ? std::string(token) : portChoice;
-        return found ? std::string("midi out: ") + name : std::string("no ") + name + " port found";
+        return found ? std::string() : std::string("no ") + name + " port found";
     }
 
     /// The panel's port picker: the choice is kept here and told to the processor, which saves it.

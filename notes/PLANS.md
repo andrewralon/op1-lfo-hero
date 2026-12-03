@@ -968,6 +968,17 @@ hundred lines of C++ plus a few hundred of Swift glue.
       Live's log: it warned that `setProcessing` was not implemented and could not map the program-change
       parameter to a MIDI channel (now `getUnitByBus` answers for the event input). Checks: validator
       47/47; the harness round-trips the chosen port through the state; `panel_smoke` renders the bar.
+      **Port picker, revised after the user's first look (2026-12-03):** the bar under the panel was ugly
+      ("it works"), so it moved into the footer row after "on stop", drawn like the panel's own menus, and
+      the status shortened from "stopped: press play in your host" to "stopped". That needed a hook in the
+      **shared** panel (on the shipping branch, `bab7012`, `4568b19`): `LfoPanelSource.footerMenu`
+      (default nil) and `LfoPanelMenu`, a fixed-width field that cuts a long name in the middle
+      ("Akai Net…Control" vs "Akai Net…- MIDI"; tail-cutting made two Akai ports read the same). **The Audio
+      Unit has no such menu: the Mac app's own panel snapshot (`--panel-snapshot --stopped`) is byte for byte
+      identical before and after (sha 1b8212824d5895f2)**, and 388 tests pass on iOS. The footer's "midi out:
+      <port>" text, which repeated the menu, now says something only when there is a problem ("no op-1
+      port found"). Rendered host-less (`panel_smoke`, with `STOPPED`, `PORT`, `DETAIL`) for a long name, the
+      stopped state and the no-port case; **not yet tried in Live**.
 - [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
       presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
       OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.
