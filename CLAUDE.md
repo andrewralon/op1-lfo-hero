@@ -179,9 +179,10 @@ auval -v aumi olfh Arln     # expect: AU VALIDATION SUCCEEDED
 - **Logic must be restarted** to list a newly registered plug-in (or Plug-in Manager → Reset &
   Rescan Selection).
 - In Logic it goes in the **MIDI FX slot of a software instrument track** (external MIDI tracks have no MIDI FX
-  slot). On the Mac it sends to the device itself, so an External Instrument on that strip is only for hearing the
-  device's audio, with its MIDI Destination set to None (else Logic sends nothing from it anyway: the plug-in passes
-  no MIDI to its host on the Mac). Logic does not record a MIDI FX plug-in's output.
+  slot). On the Mac it sends to the device itself, so the External Instrument's MIDI Destination is None (the
+  plug-in passes no MIDI to its host on the Mac). The External Instrument is **still required**: with the instrument
+  slot empty, Logic stops calling the plug-in's render block, so it sends nothing (measured 2026-12-04). It also
+  brings the device's audio back. Logic does not record a MIDI FX plug-in's output.
 
 ### Panel screenshots without a host
 

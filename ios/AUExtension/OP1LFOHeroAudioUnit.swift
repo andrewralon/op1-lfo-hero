@@ -167,8 +167,9 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             host.hasMidiOut = host.midiOut != nil
 
             // Out: passed-through MIDI and the LFOs, already merged in time order. On the Mac straight to the device's
-            // port, each message at its own moment (so it needs no External Instrument, and follows "auto"); on the
-            // iPad through the host.
+            // port, each message at its own moment (so the External Instrument's destination stays none, and it follows
+            // "auto"); on the iPad through the host. The strip still needs an instrument: with the slot empty, Logic
+            // stops calling this block at all (measured 2026-12-04).
             let stamp = timestamp.pointee
             let hostTime = sender.hostTime(stamp.mHostTime, valid: stamp.mFlags.contains(.hostTimeValid),
                                            now: mach_absolute_time())
