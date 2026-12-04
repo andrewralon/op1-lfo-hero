@@ -1,0 +1,57 @@
+# The checks that need no hardware: the unit tests on iOS (simulator) and on the Mac, and the mapper's self-test.
+# MIDI cannot be tested here (the simulator has none, and no device is attached); see CLAUDE.md.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-tests:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: newest xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
+      - name: unit tests (ios simulator; ad-hoc signed, as the keychain tests need a signed app)
+        working-directory: ios
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime, ds in devices.items() if "iOS" in runtime for d in ds if d["name"].startswith("iPhone")))')
+          set -o pipefail
+          xcodebuild test -project op1-lfo-hero.xcodeproj -scheme op1-lfo-hero -destination "id=$UDID" \
+            -only-testing:op1-lfo-heroTests CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= | tee build.log | grep -E "error:|Executed .* tests"
+
+  mac-tests:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: newest xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
+      - name: unit tests (mac, hosted by the mac app; ad-hoc signed)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild test -project op1-lfo-hero.xcodeproj -scheme op1-lfo-hero-mac -destination 'platform=macOS' \
+            -only-testing:op1-lfo-heroMacTests CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= | tee build.log | grep -E "error:|Executed .* tests"
+
+  mapper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/mapper/selftest.js
