@@ -45,9 +45,9 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         return preset
     }
     private var _currentPreset: AUAudioUnitPreset?
-    /// Tells the app (if it runs beside the host) that this plug-in is sending, so it can warn
-    /// about two senders on one device. Main thread only; see `PluginPresence`.
-    private var presenceTimer: Timer?
+    /// The plug-in's own MIDI out (shared with the VST3): finds each device's port, tells the engine which devices
+    /// are connected (for "auto"), sends to the port on the Mac, and tells the app a plug-in is sending.
+    private var midiOut: LfoMidiOut!
 
     public override init(componentDescription: AudioComponentDescription,
                          options: AudioComponentInstantiationOptions = []) throws {
@@ -60,13 +60,16 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         busArray = AUAudioUnitBusArray(audioUnit: self, busType: .output,
                                        busses: [try AUAudioUnitBus(format: format)])
         tree = LfoParameterTree.make(core: core)
+        let core = self.core
+        midiOut = LfoMidiOut { mask in core.pointee.set(LfoParamAddress.foundDevices, Float(mask)) }
+        midiOut.start()
         maximumFramesToRender = 4096
-        _currentPreset = presets.first   // the defaults are the "screenshot" preset
+        _currentPreset = presets.first   // the defaults are the first preset's ("pulse flute-peggios")
     }
 
     deinit {
-        // A timer is invalidated on the thread it runs on; deinit may come from anywhere.
-        if let t = presenceTimer { DispatchQueue.main.async { t.invalidate() } }
+        midiOut.stop()   // before the engine it reports to goes
+        midiOut = nil
         host.silence?.deallocate()
         core.deinitialize(count: 1)
         core.deallocate()
@@ -95,7 +98,6 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         host.silence = .allocate(capacity: frames * channels)
         host.silence!.initialize(repeating: 0, count: frames * channels)
         host.silenceFrames = frames
-        startPresence()
     }
 
     public override func deallocateRenderResources() {
@@ -103,29 +105,13 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         host.musicalContext = nil
         host.transportState = nil
         host.midiOut = nil
-        presenceTimer?.invalidate()
-        presenceTimer = nil
-    }
-
-    /// Once a second, while the host plays and a slot has sent something, post the device this
-    /// instance drives. Reads the same snapshot the panel draws from, never the render path.
-    private func startPresence() {
-        presenceTimer?.invalidate()
-        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let snap = self.snapshot()
-            guard snap.running, snap.levels.contains(where: { $0 >= 0 }) else { return }
-            let devices = LfoParamTable.devices
-            let d = min(max(Int(self.value(LfoParamAddress.device)), 0), devices.count - 1)
-            PluginPresence.post(device: devices[d].id)
-        }
-        RunLoop.main.add(t, forMode: .common)
-        presenceTimer = t
     }
 
     public override var internalRenderBlock: AUInternalRenderBlock {
         let core = self.core
         let host = self.host
+        let sender = midiOut.sender
+        let direct = LfoMidiOut.sendsDirectly
         return { _, timestamp, frameCount, _, outputData, eventList, _ in
             // Silence on the audio output.
             let abl = UnsafeMutableAudioBufferListPointer(outputData)
@@ -180,8 +166,20 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             host.hasMusicalContext = host.musicalContext != nil
             host.hasMidiOut = host.midiOut != nil
 
-            // Out: passed-through MIDI and the LFOs, already merged in time order.
-            if let send = host.midiOut {
+            // Out: passed-through MIDI and the LFOs, already merged in time order. On the Mac straight to the device's
+            // port, each message at its own moment (so the External Instrument's destination stays none, and it follows
+            // "auto"); on the iPad through the host. The strip still needs an instrument: with the slot empty, Logic
+            // stops calling this block at all (measured 2026-12-04).
+            let stamp = timestamp.pointee
+            let hostTime = sender.hostTime(stamp.mHostTime, valid: stamp.mFlags.contains(.hostTimeValid),
+                                           now: mach_absolute_time())
+            if direct {
+                sender.send(UnsafePointer(core.pointee.out), count: core.pointee.outCount,
+                            device: core.pointee.activeDeviceIndex, bufferStart: Int64(stamp.mSampleTime),
+                            sampleRate: host.sampleRate, hostTime: hostTime, playing: timing.playing)
+            } else if let send = host.midiOut {
+                sender.noteHostSend(count: core.pointee.outCount, device: core.pointee.activeDeviceIndex,
+                                    hostTime: hostTime, playing: timing.playing)
                 var i = 0
                 while i < core.pointee.outCount {
                     let e = core.pointee.out[i]
@@ -209,6 +207,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         set {
             guard let preset = newValue else { _currentPreset = nil; return }
             if preset.number >= 0 {
+                // The factory presets are the OP-1's: they set the device to the OP-1 ("auto" off).
                 for (address, value) in LfoFactoryPresets.values(preset.number) {
                     tree.parameter(withAddress: address)?.value = value
                 }
@@ -238,6 +237,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             for p in tree.allParameters { params[String(p.address)] = NSNumber(value: p.value) }
             state["op1lfohero.version"] = LfoStateMigration.currentVersion
             state["op1lfohero.params"] = params
+            state[LfoStateMigration.portKey] = midiOut.portChoice
             return state
         }
         set {
@@ -245,97 +245,64 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             var base = newValue
             base?[Self.baseParameterData] = nil
             super.fullState = base
-            guard let params = newValue?["op1lfohero.params"] as? [String: Any] else { return }
+            guard let state = newValue, let params = state["op1lfohero.params"] as? [String: Any] else { return }
+            midiOut.portChoice = LfoStateMigration.port(state)
             var values: [UInt64: Float] = [:]
             for (key, value) in params {
                 guard let address = UInt64(key), let n = value as? NSNumber else { continue }
                 values[address] = n.floatValue
             }
             let version = (newValue?["op1lfohero.version"] as? NSNumber)?.intValue ?? 1
-            if version < 2, let mode = values[LfoParamAddress.clockMode],
-               let ratio = values[LfoParamAddress.clockRatio] {
-                let clock = LfoStateMigration.clockFromV1(mode: mode, ratio: ratio)
-                values[LfoParamAddress.clockMode] = clock.choice
-                values[LfoParamAddress.clockRatio] = clock.ratio
-            }
-            if version < 4 {   // param indices: see LfoStateMigration
-                for slot in 0..<LfoKernel.capacity {
-                    for device in LfoParamTable.devices.indices {
-                        let address = LfoParamAddress.slot(slot, LfoParamAddress.Slot.param(forDevice: device))
-                        guard let old = values[address] else { continue }
-                        if let new = LfoStateMigration.param(fromVersion: version, device: device, index: old) {
-                            values[address] = new
-                        } else {
-                            values[address] = LfoParamDefaults.value(address)
-                            if device == Int(values[LfoParamAddress.device] ?? 0) {
-                                values[LfoParamAddress.slot(slot, LfoParamAddress.Slot.on)] = 0
-                            }
-                        }
-                    }
-                }
-            }
+            LfoStateMigration.migrate(&values, fromVersion: version,
+                                      deviceAuto: LfoStateMigration.legacyDeviceAuto(state))
             for (address, value) in values { tree.parameter(withAddress: address)?.value = value }
         }
     }
 }
 
 // MARK: - Parameter tree
-
-/// Identifiers are saved by some hosts alongside addresses: treat both as frozen.
+/// Identifiers are saved by some hosts alongside addresses: treat both as frozen. What the tree
+/// holds is `LfoParamDescriptors.all`, shared with the VST3, so this only turns it into AU objects.
 enum LfoParameterTree {
     static func make(core: UnsafeMutablePointer<LfoRenderCore>) -> AUParameterTree {
         let rw: AudioUnitParameterOptions = [.flag_IsReadable, .flag_IsWritable]
 
-        func menu(_ id: String, _ name: String, _ address: UInt64, _ strings: [String]) -> AUParameter {
-            AUParameterTree.createParameter(withIdentifier: id, name: name, address: address, min: 0,
-                                            max: AUValue(strings.count - 1), unit: .indexed, unitName: nil,
-                                            flags: rw, valueStrings: strings, dependentParameters: nil)
-        }
-        func number(_ id: String, _ name: String, _ address: UInt64, _ lo: AUValue, _ hi: AUValue,
-                    _ unit: AudioUnitParameterUnit) -> AUParameter {
-            AUParameterTree.createParameter(withIdentifier: id, name: name, address: address, min: lo, max: hi,
-                                            unit: unit, unitName: nil, flags: rw, valueStrings: nil,
-                                            dependentParameters: nil)
+        func parameter(_ d: LfoParamDescriptor) -> AUParameter {
+            if d.isMenu {
+                return AUParameterTree.createParameter(withIdentifier: d.identifier, name: d.name, address: d.address,
+                                                       min: 0, max: AUValue(d.strings.count - 1), unit: .indexed,
+                                                       unitName: nil, flags: rw, valueStrings: d.strings,
+                                                       dependentParameters: nil)
+            }
+            let unit: AudioUnitParameterUnit
+            switch d.unit {
+            case .indexed: unit = .indexed
+            case .bpm: unit = .BPM
+            case .generic: unit = .generic
+            }
+            return AUParameterTree.createParameter(withIdentifier: d.identifier, name: d.name, address: d.address,
+                                                   min: d.min, max: d.max, unit: unit, unitName: nil, flags: rw,
+                                                   valueStrings: nil, dependentParameters: nil)
         }
 
-        // In the panel's order, so a host's generic view (Logic: Controls) reads the same way:
-        // the header, the lfos, the footer. Only the order and names are free to change; the
-        // identifiers and addresses are frozen.
-        var nodes: [AUParameterNode] = [
-            menu("device", "device", LfoParamAddress.device, LfoParamNames.devices),
-            menu("clockMode", "lfo clock", LfoParamAddress.clockMode, LfoParamNames.clockModes),
-            number("fixedBpm", "fixed bpm", LfoParamAddress.fixedBpm,
-                   AUValue(TempoLimits.min), AUValue(TempoLimits.max), .BPM),
-            number("fixedBeats", "fixed signature beats", LfoParamAddress.fixedBeats, 1, 16, .indexed),
-            menu("fixedUnit", "fixed signature unit", LfoParamAddress.fixedUnit, LfoParamNames.fixedUnits),
-            menu("clockRatio", "multiplier", LfoParamAddress.clockRatio, LfoClockSettings.ratios.map(\.label)),
-        ]
-        typealias F = LfoParamAddress.Slot
-        for s in 0..<LfoKernel.capacity {
-            let n = s + 1
-            let a = { LfoParamAddress.slot(s, $0) }
-            // The editor's order: on, track (whose second click inverts), param, wave, rate,
-            // mode, center, depth.
-            nodes.append(AUParameterTree.createGroup(withIdentifier: "lfo\(n)", name: "lfo \(n)", children: [
-                menu("lfo\(n)On", "\(n) on", a(F.on), ["off", "on"]),
-                menu("lfo\(n)Track", "\(n) track", a(F.track), LfoParamNames.tracks),
-                menu("lfo\(n)Invert", "\(n) invert", a(F.invert), ["off", "on"]),
-                menu("lfo\(n)Param", "\(n) op1 param", a(F.param), LfoParamNames.params(device: 0)),
-                menu("lfo\(n)ParamTX6", "\(n) tx6 param", a(F.paramTX6), LfoParamNames.params(device: 1)),
-                menu("lfo\(n)ParamTP7", "\(n) tp7 param", a(F.paramTP7), LfoParamNames.params(device: 2)),
-                menu("lfo\(n)Wave", "\(n) wave", a(F.wave), LfoParamNames.waves),
-                menu("lfo\(n)Rate", "\(n) rate", a(F.rate), LfoParamNames.rates),
-                menu("lfo\(n)Mode", "\(n) mode", a(F.mode), LfoParamNames.modes),
-                number("lfo\(n)Center", "\(n) center", a(F.center), 0, 99, .generic),
-                number("lfo\(n)Depth", "\(n) depth", a(F.depth), 0, 99, .generic),
-            ]))
+        // Loose parameters first, then each group in the order it first appears: hosts list a
+        // tree's loose parameters before its groups.
+        var nodes: [AUParameterNode] = []
+        var groupOrder: [String] = []
+        var groupNames: [String: String] = [:]
+        var groupChildren: [String: [AUParameter]] = [:]
+        for d in LfoParamDescriptors.all {
+            if let g = d.groupId {
+                if groupChildren[g] == nil { groupOrder.append(g); groupNames[g] = d.groupName ?? g }
+                groupChildren[g, default: []].append(parameter(d))
+            } else {
+                nodes.append(parameter(d))
+            }
         }
-        // A group, so it lists after the lfos as the panel's footer does: hosts list a tree's
-        // loose parameters before its groups.
-        nodes.append(AUParameterTree.createGroup(withIdentifier: "stop", name: "stop", children: [
-            menu("whenStopped", "when stopped", LfoParamAddress.whenStopped, LfoParamNames.whenStopped),
-            menu("onStop", "on stop", LfoParamAddress.onStop, LfoParamNames.onStop),
-        ]))
+        for g in groupOrder {
+            nodes.append(AUParameterTree.createGroup(withIdentifier: g, name: groupNames[g] ?? g,
+                                                     children: groupChildren[g] ?? []))
+        }
 
         let tree = AUParameterTree.createTree(withChildren: nodes)
         // Defaults first, before any observer is attached (the core already holds them).
@@ -359,26 +326,44 @@ extension OP1LFOHeroAudioUnit: LfoPanelSource {
     func value(_ address: UInt64) -> Float { core.pointee.value(address) }
 
     /// Through the parameter tree, so the host hears about it (automation, undo, its own views).
-    func set(_ address: UInt64, _ value: Float, _ event: AUParameterAutomationEventType) {
+    func set(_ address: UInt64, _ value: Float, _ gesture: LfoGesture) {
+        let event: AUParameterAutomationEventType
+        switch gesture {
+        case .touch: event = .touch
+        case .value: event = .value
+        case .release: event = .release
+        }
         tree.parameter(withAddress: address)?.setValue(value, originator: nil, atHostTime: 0, eventType: event)
     }
 
     func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
 
-    var panelStatus: LfoPanelStatus {
-        let h = host
-        var alert: String?
-        if !core.pointee.displaySnapshot().running {
-            // A host with no transport never "plays": only free-run moves the LFOs there.
-            alert = h.renders > 0 && !h.hasTransport
-                ? "no transport: set when stopped to free-run"
-                : "stopped: press play in your host"
+    /// Until the host renders it cannot be told; then whether it gave a transport state.
+    var hostHasTransport: Bool { host.renders == 0 || host.hasTransport }
+
+    var sendsMidiDirectly: Bool { LfoMidiOut.sendsDirectly }
+
+    var midiPortChoice: String {
+        get { midiOut.portChoice }
+        set { midiOut.portChoice = newValue }
+    }
+
+    func midiPortNames() -> [String] { LfoMidiOut.portNames() }
+
+    var midiProblem: String? {
+        if LfoMidiOut.sendsDirectly {
+            let device = Int(core.pointee.value(LfoParamAddress.activeDevice).rounded())
+            let auto = Int(core.pointee.value(LfoParamAddress.device).rounded()) == LfoParamAddress.autoChoice
+            return midiOut.problem(device: device, auto: auto)
         }
-        // The host has not called render yet, so there is no MIDI out to report. The tempo and
-        // time signature are in the header; only whether anything can reach the device is here
-        // (no MIDI out usually means the plug-in is not on an External Instrument's strip).
-        if h.renders == 0 { return LfoPanelStatus(alert: alert, detail: "") }
-        return LfoPanelStatus(alert: alert, detail: h.hasMidiOut ? "midi out connected" : "no midi out")
+        // Through the host: no MIDI out usually means the plug-in is not on an External Instrument's strip.
+        return host.renders > 0 && !host.hasMidiOut ? "no midi out" : nil
+    }
+
+    /// As the host's own preset menu does, so the host shows the preset's name too.
+    func applyPreset(_ index: Int) {
+        guard presets.indices.contains(index) else { return }
+        currentPreset = presets[index]
     }
 
     /// For the 1 s log line: the footer plus the host's tempo, what was sent, and the raw beat

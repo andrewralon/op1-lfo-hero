@@ -68,6 +68,9 @@ final class LfoKernelParityTests: XCTestCase {
             for (pi, spec) in profile.params.enumerated() where spec.lfoTargetable {
                 for track in [0, 1, profile.trackCount] {
                     if track > 0, let r = spec.availableTracks, !r.contains(track) { continue }
+                    // The app never puts a master-only parameter on a track (it switches the master on for it);
+                    // the kernel drives the master then (LfoTrackRuleTests).
+                    if track > 0, spec.isMasterOnly { continue }
                     let wave = waves[(pi + track) % waves.count]
                     let rate = 1 + (pi + track) % 8
                     let inverted = (pi + track) % 2 == 1
