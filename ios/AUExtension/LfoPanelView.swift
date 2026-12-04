@@ -36,9 +36,6 @@ protocol LfoPanelSource: AnyObject {
     var midiProblem: String? { get }
     /// Applies factory preset `index` (`LfoFactoryPresets`).
     func applyPreset(_ index: Int)
-    /// False when the host has stopped running the plug-in (Logic, with no instrument on the strip): nothing is
-    /// sent, whatever the panel says.
-    var hostRunsPlugin: Bool { get }
     /// The steps the panel's "?" shows: how to set the plug-in up in its host.
     var setupGuide: LfoSetupGuide { get }
 }
@@ -51,16 +48,15 @@ extension LfoPanelSource {
         }
     }
 
-    var hostRunsPlugin: Bool { true }
     var setupGuide: LfoSetupGuide { .logic }
 
     /// The footer's status: why nothing is moving (if it is not), and anything wrong with the MIDI out.
     var panelStatus: LfoPanelStatus {
         var alert: String?
-        if !hostRunsPlugin {
-            alert = "not running: see ?"
-        } else if !snapshot().running {
-            alert = hostHasTransport ? "stopped" : "no transport: set when stopped to free-run"
+        // No "stopped": the tempo readout already turns grey. Only a host with no transport gets a hint, since its LFOs
+        // never move until "when stopped" free-runs them.
+        if !hostHasTransport && !snapshot().running {
+            alert = "no transport: set when stopped to free-run"
         }
         return LfoPanelStatus(alert: alert, detail: midiProblem ?? "")
     }
@@ -97,11 +93,11 @@ struct LfoSetupGuide {
         "on the channel strip, click the **midi fx** slot and choose **audio units → andrew\u{00A0}ralon → op1\u{00A0}lfo\u{00A0}hero**",   // names never split
         "the plug-in finds your device: **device** and **midi port** read **auto (op1)** (or tx6, tp7)",
         "edit lfos in the plug-in and press **play** to send to your device",
-    ], note: "the **external instrument** must stay on the track even though it sends nothing: without an instrument, logic does not run the plug-in, and the footer says **not running**")
+    ], note: "the **external instrument** must stay on the track even though it sends nothing: without an instrument, logic does not run the plug-in")
 }
 
 struct LfoPanelStatus: Equatable {
-    /// Shown first and brighter, e.g. "stopped". nil while running.
+    /// Shown first and brighter (a host with no transport). nil otherwise.
     var alert: String?
     var detail: String
 
@@ -471,32 +467,28 @@ private struct PanelHeader: View {
             LfoClockGroup(model: model)
             Spacer(minLength: m.gap)
             if readout { LiveBpm(model: model) }
-            SetupButton(model: model)
         }
     }
 }
 
-/// "?": the setup steps. Yellow while the host is not running the plug-in, which those steps explain.
+/// "?": the setup steps.
 private struct SetupButton: View {
     @ObservedObject var model: LfoPanelModel
     @Environment(\.panelMetrics) private var m
 
     var body: some View {
-        Ticked(ticker: model.ticker) {
-            let alarm = model.source?.hostRunsPlugin == false
-            Button { model.showSetup.toggle() } label: {
-                Text("?")
-                    .font(.system(size: m.font, weight: .bold, design: .monospaced))
-                    .foregroundStyle(alarm ? C.bg : C.text)
-                    .frame(width: m.fieldH, height: m.fieldH)
-                    .background(alarm ? C.yellow : C.bg3)
-                    .clipShape(RoundedRectangle(cornerRadius: m.corner))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(ImmediateButtonStyle())
-            .help("how to set up the plug-in")
-            .accessibilityLabel("setup help")
+        Button { model.showSetup.toggle() } label: {
+            Text("?")
+                .font(.system(size: m.font, weight: .bold, design: .monospaced))
+                .foregroundStyle(C.text)
+                .frame(width: m.fieldH, height: m.fieldH)
+                .background(C.bg3)
+                .clipShape(RoundedRectangle(cornerRadius: m.corner))
+                .contentShape(Rectangle())
         }
+        .buttonStyle(ImmediateButtonStyle())
+        .help("how to set up the plug-in")
+        .accessibilityLabel("setup help")
     }
 }
 
@@ -576,7 +568,7 @@ private struct LfoClockGroup: View {
 
 /// The LFO clock's tempo and time signature, as it is set: the project's own (as Logic shows
 /// them), the fixed ones, or the host's tempo × the ratio with the host's time signature.
-/// "120 bpm · 4/4", "86.67 bpm · 6/8".
+/// "120 bpm·4/4", "86.67 bpm·6/8".
 private struct LiveBpm: View {
     @ObservedObject var model: LfoPanelModel
     @Environment(\.panelMetrics) private var m
@@ -599,7 +591,7 @@ private struct LiveBpm: View {
                     (bpm, meter) = (snap.lfoBpm, snap.meter)
                 }
                 let tempo = bpm > 0 ? "\(Self.format(bpm)) bpm" : "— bpm"
-                return meter.isEmpty ? tempo : "\(tempo) · \(meter)"
+                return meter.isEmpty ? tempo : "\(tempo)·\(meter)"
             }()
             Text(text)
                 .font(.system(size: m.font, design: .monospaced))
@@ -941,6 +933,7 @@ private struct PanelFooter: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
+            SetupButton(model: model)
         }
     }
 }
