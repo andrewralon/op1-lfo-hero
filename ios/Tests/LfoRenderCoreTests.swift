@@ -835,6 +835,23 @@ final class LfoDeviceAutoTests: XCTestCase {
         XCTAssertEqual(out.foundMask, reports.first)
     }
 
+    /// The host's time is used unless it is missing or absurd: a wrong one would schedule every message out of reach
+    /// (a virtual port holds a message until its time).
+    func testHostTimeIsUsedUnlessMissingOrFarFromNow() {
+        let out = LfoMidiOut { _ in }
+        let s = out.sender
+        let now: UInt64 = 1_000_000_000_000
+        let ms = UInt64(1.0e6 * s.ticksPerNs)
+        XCTAssertEqual(s.hostTime(now + 30 * ms, valid: true, now: now), now + 30 * ms, "a pre-rendering host: kept")
+        XCTAssertEqual(Int64(bitPattern: s.stats[4]), Int64(30 * ms), "and its lead recorded")
+        XCTAssertEqual(s.hostTime(now - 5 * ms, valid: true, now: now), now - 5 * ms, "slightly late: kept")
+        XCTAssertEqual(s.hostTime(now + 60_000 * ms, valid: true, now: now), now, "a minute ahead: now")
+        XCTAssertEqual(s.hostTime(now / 2, valid: true, now: now), now, "far in the past: now")
+        XCTAssertEqual(s.hostTime(0, valid: false, now: now), now, "not valid: now")
+        XCTAssertEqual(s.stats[5], 3, "three replaced")
+        XCTAssertEqual(s.stats[6], 5, "of five buffers")
+    }
+
     /// A state from before "auto" was a device value keeps what it meant.
     func testAutoSavedBesideTheParametersBecomesTheDeviceValue() {
         var on: [UInt64: Float] = [LfoParamAddress.device: 1]

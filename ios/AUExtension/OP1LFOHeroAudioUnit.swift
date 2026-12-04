@@ -170,7 +170,8 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             // port, each message at its own moment (so it needs no External Instrument, and follows "auto"); on the
             // iPad through the host.
             let stamp = timestamp.pointee
-            let hostTime = stamp.mFlags.contains(.hostTimeValid) ? stamp.mHostTime : mach_absolute_time()
+            let hostTime = sender.hostTime(stamp.mHostTime, valid: stamp.mFlags.contains(.hostTimeValid),
+                                           now: mach_absolute_time())
             if direct {
                 sender.send(UnsafePointer(core.pointee.out), count: core.pointee.outCount,
                             device: core.pointee.activeDeviceIndex, bufferStart: Int64(stamp.mSampleTime),
