@@ -55,3 +55,30 @@ jobs:
         with:
           node-version: 22
       - run: node tools/mapper/selftest.js
+
+  vst3:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: newest xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
+      - name: steinberg sdk
+        working-directory: ios/VST3
+        run: |
+          git clone --depth 1 --branch v3.8.1_build_84 --recurse-submodules --shallow-submodules \
+            https://github.com/steinbergmedia/vst3sdk.git build/vst3sdk
+      - name: engine library, plug-in and validator
+        working-directory: ios/VST3
+        run: |
+          ./build.sh
+          cmake -S . -B build/cmake -G Xcode -DSMTG_CREATE_PLUGIN_LINK=OFF > /dev/null
+          cmake --build build/cmake --config Release --target Op1LfoHero --target validator > build/cmake.log 2>&1 \
+            || { tail -40 build/cmake.log; exit 1; }
+          build/cmake/bin/Release/validator "build/cmake/VST3/Release/op1 lfo hero.vst3" | tail -3
+          build/cmake/bin/Release/validator "build/cmake/VST3/Release/op1 lfo hero.vst3" | grep -q " 0 tests failed"
+      - name: harness
+        working-directory: ios/VST3
+        run: |
+          clang++ -std=c++17 harness.cpp build/libolfh.a -L/usr/lib/swift -Wl,-rpath,/usr/lib/swift -o build/harness
+          build/harness
