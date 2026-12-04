@@ -59,6 +59,9 @@ final class LfoPreviewSource: LfoPanelSource {
     /// As the Mac plug-in, so the preview shows its port menu; nothing is sent (`--set 9=<mask>` pretends devices
     /// are connected).
     var sendsMidiDirectly: Bool { true }
+    /// For `--not-running` snapshots: the footer and "?" as when the host has stopped running the plug-in.
+    var notRunning = false
+    var hostRunsPlugin: Bool { !notRunning }
     var midiPortChoice = ""
     func midiPortNames() -> [String] { LfoMidiOut.portNames() }
     var midiProblem: String? { "preview (no midi out)" }
@@ -79,7 +82,7 @@ struct PanelPreviewView: View {
     }
 }
 
-/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped] [--meter 6/8] [--ratio "× 2/3"] [--set <address>=<value> …]`: render the panel off screen, with the
+/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped] [--meter 6/8] [--ratio "× 2/3"] [--set <address>=<value> …] [--setup] [--not-running]`: render the panel off screen, with the
 /// engine 5⅓ LFO beats in, write a PNG and quit. For reviewing the layout without a host. The app
 /// is sandboxed, so the PNG usually lands in its container's tmp folder; the path is printed.
 enum PanelSnapshot {
@@ -114,8 +117,10 @@ enum PanelSnapshot {
         }
         // 8 host beats × 2/3 = 5⅓ LFO beats; `--stopped` leaves the host stopped instead.
         if !args.contains("--stopped") { source.advance(hostBeats: 8) }
+        source.notRunning = args.contains("--not-running")   // the host has stopped running the plug-in
         let model = LfoPanelModel()
         model.source = source
+        model.showSetup = args.contains("--setup")            // the "?" overlay
         if let k = args.firstIndex(of: "--slot"), k + 1 < args.count, let n = Int(args[k + 1]),
            (1...LfoKernel.capacity).contains(n) {
             model.selected = n - 1

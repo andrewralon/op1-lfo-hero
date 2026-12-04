@@ -112,27 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 private struct InstructionsView: View {
     @Environment(\.openWindow) private var openWindow
-    // The plug-in sends to the device's port itself (1.2.0, `LfoMidiOut`), so the External Instrument only brings the
-    // device's audio back; it is kept because a MIDI FX slot needs an instrument on the strip.
-    // Checked against Logic Pro 13 on 2026-11-27: Apple's guide ("Use MIDI plug-ins", "External
-    // Instrument") for the slot names and menu paths, and a real session for the rest (the
-    // restart, the Stereo submenu, the "OP-1" port name, Controls in the View menu). The traps:
-    // an external MIDI track has no MIDI FX slot, and the white box at the top of a strip is
-    // the patch Setting menu, not the instrument slot. The window keeps the steps short; those
-    // traps are explained on the support page (docs/support.html).
-    // Markdown: the bold is what to look for on screen. No full stops: each step is a short
-    // instruction, not a sentence.
-    private let steps = [
-        "connect your device via **usb-c**: op-1 field, tx-6 or tp-7",
-        "first time: **quit and reopen logic pro** to load the plug-in",
-        "create a **software instrument** track",
-        "show its channel strip: press **i** for the inspector or **x** for the mixer",
-        "click the **instrument** slot and choose **utility → external instrument → stereo**",
-        "in the external instrument window, set **midi destination** to **none**: the plug-in sends to your device itself (set **audio input** to hear the device in logic)",
-        "on the channel strip, click the **midi fx** slot and choose **audio units → andrew\u{00A0}ralon → op1\u{00A0}lfo\u{00A0}hero**",   // names never split
-        "the plug-in finds your device: **device** and **midi port** read **auto (op1)** (or tx6, tp7)",
-        "edit lfos in the plug-in and press **play** to send to your device",
-    ]
+    // The steps and why each is there: `LfoSetupGuide.logic` (the plug-in's "?" shows the same). The traps the
+    // window has no room for are explained on the support page (docs/support.html).
+    private let steps = LfoSetupGuide.logic.steps   // the same steps as the plug-in's "?"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -149,6 +131,7 @@ private struct InstructionsView: View {
                     Text(LocalizedStringKey(step)).wraps()
                 }
             }
+            Text(LocalizedStringKey(LfoSetupGuide.logic.note)).foregroundStyle(.secondary).wraps()
             Divider()
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Button("logic pro plug-in preview") { openWindow(id: "panel") }
