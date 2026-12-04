@@ -45,17 +45,9 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         return preset
     }
     private var _currentPreset: AUAudioUnitPreset?
-    /// Tells the app (if it runs beside the host) that this plug-in is sending, so it can warn
-    /// about two senders on one device. Main thread only; see `PluginPresence`.
-    private var presenceTimer: Timer?
-
-    // Device "auto": follow whichever device is connected (`LfoDeviceAuto`). The engine always holds the device in
-    // use; the parameter tree (what the host saves and automates) holds the one chosen by hand.
-    private let deviceLock = NSLock()
-    private var autoDevice = true       // a state from before the setting keeps its device (see fullState)
-    private var manualDevice = 0
-    private var foundMask: UInt32 = 0
-    private var deviceTimer: Timer?
+    /// The plug-in's own MIDI out (shared with the VST3): finds each device's port, tells the engine which devices
+    /// are connected (for "auto"), sends to the port on the Mac, and tells the app a plug-in is sending.
+    private var midiOut: LfoMidiOut!
 
     public override init(componentDescription: AudioComponentDescription,
                          options: AudioComponentInstantiationOptions = []) throws {
@@ -68,31 +60,16 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         busArray = AUAudioUnitBusArray(audioUnit: self, busType: .output,
                                        busses: [try AUAudioUnitBus(format: format)])
         tree = LfoParameterTree.make(core: core)
-        let baseObserver = tree.implementorValueObserver
-        let baseProvider = tree.implementorValueProvider
-        tree.implementorValueObserver = { [weak self] p, v in
-            if p.address == LfoParamAddress.device, let self {
-                self.deviceLock.lock(); self.manualDevice = Int(v.rounded()); self.deviceLock.unlock()
-                self.applyDevice()
-            } else {
-                baseObserver(p, v)
-            }
-        }
-        tree.implementorValueProvider = { [weak self] p in
-            if p.address == LfoParamAddress.device, let self { return Float(self.deviceState().manual) }
-            return baseProvider(p)
-        }
-        foundMask = LfoDeviceAuto.scan()
-        applyDevice()
-        DispatchQueue.main.async { [weak self] in self?.startDeviceScan() }
+        let core = self.core
+        midiOut = LfoMidiOut { mask in core.pointee.set(LfoParamAddress.foundDevices, Float(mask)) }
+        midiOut.start()
         maximumFramesToRender = 4096
-        _currentPreset = presets.first   // the defaults are the "screenshot" preset
+        _currentPreset = presets.first   // the defaults are the first preset's ("pulse flute-peggios")
     }
 
     deinit {
-        // A timer is invalidated on the thread it runs on; deinit may come from anywhere.
-        if let t = presenceTimer { DispatchQueue.main.async { t.invalidate() } }
-        if let t = deviceTimer { DispatchQueue.main.async { t.invalidate() } }
+        midiOut.stop()   // before the engine it reports to goes
+        midiOut = nil
         host.silence?.deallocate()
         core.deinitialize(count: 1)
         core.deallocate()
@@ -109,43 +86,6 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
     public override var midiOutputNames: [String] { ["op1 lfo hero"] }
     public override var supportsUserPresets: Bool { true }
 
-    // MARK: Device auto
-
-    private func deviceState() -> (auto: Bool, manual: Int, mask: UInt32) {
-        deviceLock.lock(); defer { deviceLock.unlock() }
-        return (autoDevice, manualDevice, foundMask)
-    }
-
-    /// Puts the engine on the device in use. Only a change is sent: a device change rebuilds every slot.
-    private func applyDevice() {
-        let s = deviceState()
-        let device = LfoDeviceAuto.resolve(auto: s.auto, foundMask: s.mask, manual: s.manual)
-        if Int(core.pointee.value(LfoParamAddress.device).rounded()) != device {
-            core.pointee.set(LfoParamAddress.device, Float(device))
-        }
-    }
-
-    fileprivate func setAutoDevice(_ on: Bool) {
-        deviceLock.lock(); autoDevice = on; deviceLock.unlock()
-        applyDevice()
-    }
-
-    /// Once a second, on the main thread: which devices are connected.
-    private func startDeviceScan() {
-        deviceTimer?.invalidate()
-        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let mask = LfoDeviceAuto.scan()
-            self.deviceLock.lock()
-            let changed = mask != self.foundMask
-            self.foundMask = mask
-            self.deviceLock.unlock()
-            if changed { self.applyDevice() }
-        }
-        RunLoop.main.add(t, forMode: .common)
-        deviceTimer = t
-    }
-
     public override func allocateRenderResources() throws {
         try super.allocateRenderResources()
         host.musicalContext = musicalContextBlock
@@ -158,7 +98,6 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         host.silence = .allocate(capacity: frames * channels)
         host.silence!.initialize(repeating: 0, count: frames * channels)
         host.silenceFrames = frames
-        startPresence()
     }
 
     public override func deallocateRenderResources() {
@@ -166,29 +105,13 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         host.musicalContext = nil
         host.transportState = nil
         host.midiOut = nil
-        presenceTimer?.invalidate()
-        presenceTimer = nil
-    }
-
-    /// Once a second, while the host plays and a slot has sent something, post the device this
-    /// instance drives. Reads the same snapshot the panel draws from, never the render path.
-    private func startPresence() {
-        presenceTimer?.invalidate()
-        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let snap = self.snapshot()
-            guard snap.running, snap.levels.contains(where: { $0 >= 0 }) else { return }
-            let devices = LfoParamTable.devices
-            let d = min(max(Int(self.value(LfoParamAddress.device)), 0), devices.count - 1)
-            PluginPresence.post(device: devices[d].id)
-        }
-        RunLoop.main.add(t, forMode: .common)
-        presenceTimer = t
     }
 
     public override var internalRenderBlock: AUInternalRenderBlock {
         let core = self.core
         let host = self.host
+        let sender = midiOut.sender
+        let direct = LfoMidiOut.sendsDirectly
         return { _, timestamp, frameCount, _, outputData, eventList, _ in
             // Silence on the audio output.
             let abl = UnsafeMutableAudioBufferListPointer(outputData)
@@ -243,8 +166,18 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             host.hasMusicalContext = host.musicalContext != nil
             host.hasMidiOut = host.midiOut != nil
 
-            // Out: passed-through MIDI and the LFOs, already merged in time order.
-            if let send = host.midiOut {
+            // Out: passed-through MIDI and the LFOs, already merged in time order. On the Mac straight to the device's
+            // port, each message at its own moment (so it needs no External Instrument, and follows "auto"); on the
+            // iPad through the host.
+            let stamp = timestamp.pointee
+            let hostTime = stamp.mFlags.contains(.hostTimeValid) ? stamp.mHostTime : mach_absolute_time()
+            if direct {
+                sender.send(UnsafePointer(core.pointee.out), count: core.pointee.outCount,
+                            device: core.pointee.activeDeviceIndex, bufferStart: Int64(stamp.mSampleTime),
+                            sampleRate: host.sampleRate, hostTime: hostTime, playing: timing.playing)
+            } else if let send = host.midiOut {
+                sender.noteHostSend(count: core.pointee.outCount, device: core.pointee.activeDeviceIndex,
+                                    hostTime: hostTime, playing: timing.playing)
                 var i = 0
                 while i < core.pointee.outCount {
                     let e = core.pointee.out[i]
@@ -272,7 +205,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
         set {
             guard let preset = newValue else { _currentPreset = nil; return }
             if preset.number >= 0 {
-                setAutoDevice(false)   // the factory presets are the OP-1's: they pick the OP-1
+                // The factory presets are the OP-1's: they set the device to the OP-1 ("auto" off).
                 for (address, value) in LfoFactoryPresets.values(preset.number) {
                     tree.parameter(withAddress: address)?.value = value
                 }
@@ -302,7 +235,7 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             for p in tree.allParameters { params[String(p.address)] = NSNumber(value: p.value) }
             state["op1lfohero.version"] = LfoStateMigration.currentVersion
             state["op1lfohero.params"] = params
-            state["op1lfohero.deviceAuto"] = deviceState().auto
+            state[LfoStateMigration.portKey] = midiOut.portChoice
             return state
         }
         set {
@@ -310,18 +243,17 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             var base = newValue
             base?[Self.baseParameterData] = nil
             super.fullState = base
-            guard let params = newValue?["op1lfohero.params"] as? [String: Any] else { return }
-            // A state saved before the setting existed keeps the device it saved.
-            deviceLock.lock(); autoDevice = (newValue?["op1lfohero.deviceAuto"] as? Bool) ?? false; deviceLock.unlock()
+            guard let state = newValue, let params = state["op1lfohero.params"] as? [String: Any] else { return }
+            midiOut.portChoice = LfoStateMigration.port(state)
             var values: [UInt64: Float] = [:]
             for (key, value) in params {
                 guard let address = UInt64(key), let n = value as? NSNumber else { continue }
                 values[address] = n.floatValue
             }
             let version = (newValue?["op1lfohero.version"] as? NSNumber)?.intValue ?? 1
-            LfoStateMigration.migrate(&values, fromVersion: version)
+            LfoStateMigration.migrate(&values, fromVersion: version,
+                                      deviceAuto: LfoStateMigration.legacyDeviceAuto(state))
             for (address, value) in values { tree.parameter(withAddress: address)?.value = value }
-            applyDevice()
         }
     }
 }
@@ -392,46 +324,44 @@ extension OP1LFOHeroAudioUnit: LfoPanelSource {
     func value(_ address: UInt64) -> Float { core.pointee.value(address) }
 
     /// Through the parameter tree, so the host hears about it (automation, undo, its own views).
-    func set(_ address: UInt64, _ value: Float, _ event: AUParameterAutomationEventType) {
+    func set(_ address: UInt64, _ value: Float, _ gesture: LfoGesture) {
+        let event: AUParameterAutomationEventType
+        switch gesture {
+        case .touch: event = .touch
+        case .value: event = .value
+        case .release: event = .release
+        }
         tree.parameter(withAddress: address)?.setValue(value, originator: nil, atHostTime: 0, eventType: event)
     }
 
     func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
 
-    /// "device": auto (shown as "auto (tp7)" once a device is seen) or one of the three by hand.
-    var deviceMenu: LfoPanelMenu? {
-        let s = deviceState()
-        let names = LfoParamNames.devices
-        let seen = LfoDeviceAuto.resolve(auto: true, foundMask: s.mask, manual: s.manual)
-        let label = s.mask != 0 && seen < names.count ? "auto (\(names[seen]))" : "auto"
-        return LfoPanelMenu(label: "device", options: [label] + names, selection: s.auto ? 0 : 1 + s.manual, width: 10) { [weak self] i in
-            guard let self else { return }
-            if i == 0 {
-                self.setAutoDevice(true)
-            } else {
-                self.setAutoDevice(false)
-                let v = Float(i - 1)
-                self.set(LfoParamAddress.device, v, .touch)
-                self.set(LfoParamAddress.device, v, .value)
-                self.set(LfoParamAddress.device, v, .release)
-            }
-        }
+    /// Until the host renders it cannot be told; then whether it gave a transport state.
+    var hostHasTransport: Bool { host.renders == 0 || host.hasTransport }
+
+    var sendsMidiDirectly: Bool { LfoMidiOut.sendsDirectly }
+
+    var midiPortChoice: String {
+        get { midiOut.portChoice }
+        set { midiOut.portChoice = newValue }
     }
 
-    var panelStatus: LfoPanelStatus {
-        let h = host
-        var alert: String?
-        if !core.pointee.displaySnapshot().running {
-            // A host with no transport never "plays": only free-run moves the LFOs there.
-            alert = h.renders > 0 && !h.hasTransport
-                ? "no transport: set when stopped to free-run"
-                : "stopped"
+    func midiPortNames() -> [String] { LfoMidiOut.portNames() }
+
+    var midiProblem: String? {
+        if LfoMidiOut.sendsDirectly {
+            let device = Int(core.pointee.value(LfoParamAddress.activeDevice).rounded())
+            let auto = Int(core.pointee.value(LfoParamAddress.device).rounded()) == LfoParamAddress.autoChoice
+            return midiOut.problem(device: device, auto: auto)
         }
-        // The host has not called render yet, so there is no MIDI out to report. The tempo and
-        // time signature are in the header; only whether anything can reach the device is here
-        // (no MIDI out usually means the plug-in is not on an External Instrument's strip).
-        if h.renders == 0 { return LfoPanelStatus(alert: alert, detail: "") }
-        return LfoPanelStatus(alert: alert, detail: h.hasMidiOut ? "midi out connected" : "no midi out")
+        // Through the host: no MIDI out usually means the plug-in is not on an External Instrument's strip.
+        return host.renders > 0 && !host.hasMidiOut ? "no midi out" : nil
+    }
+
+    /// As the host's own preset menu does, so the host shows the preset's name too.
+    func applyPreset(_ index: Int) {
+        guard presets.indices.contains(index) else { return }
+        currentPreset = presets[index]
     }
 
     /// For the 1 s log line: the footer plus the host's tempo, what was sent, and the raw beat

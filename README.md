@@ -16,8 +16,9 @@ tempo, time signature and transport. It is part of the iOS app (`ios/`): the Mac
 
 1. Open the op1 lfo hero Mac app once, then quit and reopen Logic.
 2. On a **software instrument** track, put **Utility → External Instrument** in the instrument slot
-   and set its MIDI destination to your device.
+   and set its MIDI destination to **None** (set its audio input to hear the device in Logic).
 3. On the same channel strip, add **MIDI FX → Audio Units → andrew ralon → op1 lfo hero**.
+   It finds your device by its USB name and sends to it directly ("auto"); the port can also be picked by hand.
 4. Press play.
 
 Developer notes are in `CLAUDE.md` ("Audio Unit plug-in").

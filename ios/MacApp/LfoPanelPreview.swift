@@ -1,5 +1,4 @@
 import AppKit
-import AudioToolbox
 import SwiftUI
 
 /// The real engine (`LfoRenderCore`) clocked by a timer as if a host were playing at 130 bpm, for
@@ -52,14 +51,17 @@ final class LfoPreviewSource: LfoPanelSource {
     }
 
     func value(_ address: UInt64) -> Float { core.pointee.value(address) }
-    func set(_ address: UInt64, _ value: Float, _ event: AUParameterAutomationEventType) {
+    func set(_ address: UInt64, _ value: Float, _ gesture: LfoGesture) {
         core.pointee.set(address, value)
     }
     func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
-    var panelStatus: LfoPanelStatus {
-        LfoPanelStatus(alert: snapshot().running ? nil : "stopped",
-                       detail: "preview (no midi out)")
-    }
+    var hostHasTransport: Bool { true }
+    /// As the Mac plug-in, so the preview shows its port menu; nothing is sent (`--set 9=<mask>` pretends devices
+    /// are connected).
+    var sendsMidiDirectly: Bool { true }
+    var midiPortChoice = ""
+    func midiPortNames() -> [String] { LfoMidiOut.portNames() }
+    var midiProblem: String? { "preview (no midi out)" }
 }
 
 /// The preview window's content: the plug-in's panel on the stand-alone engine.

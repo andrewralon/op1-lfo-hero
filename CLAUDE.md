@@ -47,8 +47,10 @@ Build/run: open `ios/op1-lfo-hero.xcodeproj` in Xcode, select a simulator or dev
 ## Audio Unit plug-in (`ios/AUExtension/`, `ios/MacApp/`)
 
 op1 lfo hero also runs as an **AUv3 MIDI effect** (`aumi`): the host's transport and tempo drive
-the LFOs, and the generated CCs go out of the host to the device (in Logic, through an External
-Instrument on the same channel strip). The history, decisions and test results are in
+the LFOs. **On the Mac the plug-in sends to the device's MIDI port itself** (`LfoMidiOut`, shared with the
+Ableton Live VST3): it finds the OP-1 / TX-6 / TP-7 by name, follows whichever is plugged in ("auto"), and needs no
+External Instrument routing, which no plug-in can change. The iPad plug-in still sends through its host (an
+extension sending CoreMIDI there is untested). The history, decisions and test results are in
 `notes/PLANS.md` ("op1 lfo hero as an Audio Unit").
 
 | Target | Bundle ID | What it is |
@@ -67,6 +69,12 @@ Changing any of these after a release breaks every saved host project:
 - **Component codes:** type `aumi`, subtype `olfh`, manufacturer `Arln`, name `andrew ralon: op1 lfo hero`
   (`AUExtension/Info.plist`). The Mac and iOS plug-ins use the same codes, so a Logic for iPad
   project opens on the Mac.
+- **The device parameter** (address 0): `op1`, `tx6`, `tp7`, then **`auto`** (`LfoParamAddress.autoChoice` = 3,
+  the default; state version 6). The engine itself resolves the device in use (`LfoParamAddress.resolveDevice`, the
+  one rule for every host) into `activeDevice` (address 8) from the choice and `foundDevices` (address 9, the
+  connected devices, reported by `LfoMidiOut`). Addresses 8 and 9 are the engine's own: never published, saved or
+  restored (`migrate` strips them). The panel shows `activeDevice`'s LFOs. `LfoParamAddress.deviceCount` is the
+  device count as a literal for the render path; a test keeps it equal to `LfoParamTable.devices.count`.
 - **Each device has its own set of LFOs** (state version 5): the OP-1's block of 8 slots is the original one
   (addresses 100-259), the TX-6's starts at 300 and the TP-7's at 500, with the same 20-address stride and the same
   offsets (`on`, `track`, `param`, ...). The engine builds only the active device's block; the others wait in the
@@ -94,7 +102,9 @@ Changing any of these after a release breaks every saved host project:
   plug-in" in `notes/RESEARCH.md`). Adding one back shifts indices: migrate.
 
 **Saved state.** `fullState` holds every value by address under `op1lfohero.params`, plus
-`op1lfohero.version` (now 5); its setter migrates older versions (`LfoStateMigration`). It
+`op1lfohero.version` (now 6) and the MIDI port choice `op1lfohero.port` ("" = auto); its setter migrates older
+versions (`LfoStateMigration`; version 5's `op1lfohero.deviceAuto` / the VST3's `olfh.deviceAuto` become the
+device parameter's `auto`). The VST3 saves the same keys, so a state means the same in either. It
 deliberately **drops the base class's `data` key**: `AUAudioUnit` serialises that by the parameter
 tree's *layout*, and restoring it into a tree laid out differently (a parameter moved into a
 group) throws inside `setFullState`, which showed in Logic as a blank plug-in window. So the
@@ -169,9 +179,10 @@ auval -v aumi olfh Arln     # expect: AU VALIDATION SUCCEEDED
   component"); it passes on the next run.
 - **Logic must be restarted** to list a newly registered plug-in (or Plug-in Manager → Reset &
   Rescan Selection).
-- In Logic it has to sit on the **same channel strip** as the External Instrument that sends to the
-  device, on a **software instrument track**: external MIDI tracks have no MIDI FX slot. Logic does
-  not record a MIDI FX plug-in's output.
+- In Logic it goes in the **MIDI FX slot of a software instrument track** (external MIDI tracks have no MIDI FX
+  slot). On the Mac it sends to the device itself, so an External Instrument on that strip is only for hearing the
+  device's audio, with its MIDI Destination set to None (else Logic sends nothing from it anyway: the plug-in passes
+  no MIDI to its host on the Mac). Logic does not record a MIDI FX plug-in's output.
 
 ### Panel screenshots without a host
 

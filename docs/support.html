@@ -69,7 +69,7 @@
     </li>
     <li>
       <strong>the plug-in runs but the device doesn't respond</strong><br>
-      the plug-in must be on the same channel strip as an external instrument (utility → external instrument) whose midi destination is your device and whose midi channel is all.
+      the plug-in sends to the device's usb midi port itself. look at the bottom of the plug-in window: <code>midi port</code> reads <code>auto (op1)</code> (or tx6, tp7) when the device is found, and the footer says <code>no device found</code> when it is not — check the cable and that the device is on. if you picked a port by hand, pick <code>auto</code> again. the external instrument on the strip is only there to hear the device: leave its midi destination on none.
     </li>
     <li>
       <strong>the lfos don't move</strong><br>

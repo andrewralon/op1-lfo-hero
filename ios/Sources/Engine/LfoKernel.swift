@@ -645,7 +645,9 @@ struct LfoKernel: ~Copyable {
 /// Parameter addresses as saved in host projects and presets. Renumbering one silently rewires
 /// every saved Logic project that uses the plug-in.
 enum LfoParamAddress {
-    static let device: UInt64      = 0   // index into LfoParamTable.devices
+    /// The device menu: an index into LfoParamTable.devices, or `autoChoice` (state version 6): follow whichever
+    /// device is connected. The device actually driven is `activeDevice`.
+    static let device: UInt64      = 0
     static let clockMode: UInt64   = 1   // LfoClockSettings.Choice (state version 2)
     static let clockRatio: UInt64  = 2   // index into LfoClockSettings.ratios (state version 2)
     static let fixedBpm: UInt64    = 3
@@ -655,6 +657,34 @@ enum LfoParamAddress {
     /// into `LfoParamNames.fixedUnits` (2, 4, 8, 16).
     static let fixedBeats: UInt64  = 6
     static let fixedUnit: UInt64   = 7
+    /// The engine's own, never published or saved: the device in use (the device menu's choice, or under "auto" the
+    /// connected one), and which devices are connected (a bit mask the plug-in's MIDI out reports: bit d = device d).
+    /// The panel reads `activeDevice` to show that device's LFOs.
+    static let activeDevice: UInt64 = 8
+    static let foundDevices: UInt64 = 9
+
+    /// How many devices the plug-in knows: LfoParamTable.devices.count, as a literal, which the render path can
+    /// read (a test keeps the two equal). Adding a device means a new block of LFOs (`blockBase`), its param list in
+    /// `LfoParamDescriptors`, and a state version bump.
+    static let deviceCount = 3
+    /// The device menu's "auto" value: after the devices, so each device's index keeps its meaning.
+    static let autoChoice = 3
+
+    /// The device to drive. A device chosen by hand is that device. Under "auto" it is the current one while that
+    /// is connected, else the first connected one, else the current one (nothing changes while nothing is plugged
+    /// in). One rule for every host.
+    @inline(__always)
+    static func resolveDevice(choice: Int, found: UInt32, current: Int) -> Int {
+        if choice >= 0 && choice < deviceCount { return choice }
+        let cur = min(max(current, 0), deviceCount - 1)
+        if found == 0 || found & (UInt32(1) << UInt32(cur)) != 0 { return cur }
+        var d = 0
+        while d < deviceCount {
+            if found & (UInt32(1) << UInt32(d)) != 0 { return d }
+            d += 1
+        }
+        return cur
+    }
 
     static let slotBase: UInt64   = 100
     static let slotStride: UInt64 = 20
@@ -694,7 +724,9 @@ enum LfoParamAddress {
     /// meaning; the TX-6's and the TP-7's were added with state version 5. A function, not an array: the render
     /// path uses it.
     @inline(__always)
-    static func blockBase(_ d: Int) -> UInt64 { d == 1 ? 300 : (d == 2 ? 500 : slotBase) }
+    static func blockBase(_ d: Int) -> UInt64 { slotBase + UInt64(min(max(d, 0), deviceCount - 1)) * blockStride }
+    /// Between the starts of two devices' blocks (100, 300, 500): room for a block (`blockSize`) and its growth.
+    static let blockStride: UInt64 = 200
 
     /// A slot's address in device `device`'s block (the OP-1's by default).
     static func slot(_ s: Int, _ offset: UInt64, device: Int = 0) -> UInt64 {
@@ -705,7 +737,7 @@ enum LfoParamAddress {
     @inline(__always)
     static func locate(_ address: UInt64) -> (device: Int, slot: Int, field: UInt64)? {
         var d = 0
-        while d < 3 {
+        while d < deviceCount {
             let base = blockBase(d)
             if address >= base && address < base + blockSize {
                 let rel = address - base
@@ -717,7 +749,7 @@ enum LfoParamAddress {
     }
 
     /// One past the highest address in use; sizes the raw value store.
-    static let count = Int(500 + blockSize)
+    static let count = Int(slotBase + UInt64(deviceCount - 1) * blockStride + blockSize)
 }
 
 // MARK: - Table
@@ -917,7 +949,7 @@ enum LfoParamDefaults {
 
     static func value(_ address: UInt64) -> Float {
         switch address {
-        case LfoParamAddress.device:      return 0          // op1
+        case LfoParamAddress.device:      return Float(LfoParamAddress.autoChoice)   // follow the connected device
         case LfoParamAddress.clockMode:   return 0          // project (LfoClockSettings.Choice)
         case LfoParamAddress.clockRatio:  return Float(LfoClockSettings.defaultRatioIndex)   // × 1
         case LfoParamAddress.fixedBpm:    return 120
@@ -1111,8 +1143,16 @@ struct LfoRenderCore: ~Copyable {
     /// A parameter set outside the render call (the plug-in's UI, a host's `setValue`).
     /// Blocks briefly on the mailbox lock — never call from the render thread.
     func set(_ address: UInt64, _ value: Float) {
-        guard Int(address) < LfoParamAddress.count else { return }
+        guard Int(address) < LfoParamAddress.count, address != LfoParamAddress.activeDevice else { return }
         mirror[Int(address)] = value
+        if address == LfoParamAddress.device || address == LfoParamAddress.foundDevices {
+            // So the panel shows the device in use at once, even before the next render (the render thread then
+            // resolves it the same way from the same values).
+            let a = Int(LfoParamAddress.activeDevice)
+            mirror[a] = Float(LfoParamAddress.resolveDevice(
+                choice: Int(mirror[Int(LfoParamAddress.device)].rounded()),
+                found: UInt32(max(0, mirror[Int(LfoParamAddress.foundDevices)])), current: Int(mirror[a].rounded())))
+        }
         os_unfair_lock_lock(mailboxLock)
         mailbox[Int(address)] = value
         mailboxFlags[Int(address)] = true
@@ -1287,19 +1327,39 @@ struct LfoRenderCore: ~Copyable {
 
     private mutating func apply(_ address: UInt64, _ value: Float) {
         let a = Int(address)
-        guard a >= 0, a < LfoParamAddress.count else { return }
+        // The device in use is the engine's own: worked out here, never set from outside.
+        guard a >= 0, a < LfoParamAddress.count, address != LfoParamAddress.activeDevice else { return }
         raw[a] = value
         mirror[a] = value
         if address < LfoParamAddress.slotBase {
             globalsDirty = true
-            if address == LfoParamAddress.device { markAllSlotsDirty() }
+            if address == LfoParamAddress.device || address == LfoParamAddress.foundDevices { resolveDevice() }
         } else if let loc = LfoParamAddress.locate(address), loc.slot < LfoKernel.capacity {
             // Only the active device's LFOs are built; another device's set waits in `raw` until it is selected
             // (a device change marks every slot).
-            let active = min(max(index(LfoParamAddress.device), 0), 2)
-            if loc.device == active { dirty[loc.slot] = true }
+            if loc.device == activeDevice { dirty[loc.slot] = true }
         }
     }
+
+    /// The device in use, from the device menu and the connected devices (`LfoParamAddress.resolveDevice`). A change
+    /// rebuilds every slot from that device's own LFOs.
+    private mutating func resolveDevice() {
+        let a = Int(LfoParamAddress.activeDevice)
+        let current = activeDevice
+        let next = LfoParamAddress.resolveDevice(choice: index(LfoParamAddress.device),
+                                                 found: UInt32(max(0, raw[Int(LfoParamAddress.foundDevices)])),
+                                                 current: current)
+        raw[a] = Float(next)
+        mirror[a] = Float(next)
+        if next != current { markAllSlotsDirty() }
+    }
+
+    /// The device in use, for the render thread (the MIDI out sends to its port).
+    var activeDeviceIndex: Int { activeDevice }
+
+    /// The device in use (always a valid index).
+    @inline(__always)
+    private var activeDevice: Int { min(max(index(LfoParamAddress.activeDevice), 0), LfoParamAddress.deviceCount - 1) }
 
     private func markAllSlotsDirty() {
         var i = 0
@@ -1331,8 +1391,8 @@ struct LfoRenderCore: ~Copyable {
         // Without host transport, free-run regardless of the setting.
         kernel.clock.whenStopped = (!hostHasTransport || flag(LfoParamAddress.whenStopped)) ? .freeRun : .silent
 
-        let device = index(LfoParamAddress.device)
-        let block = LfoParamAddress.blockBase(min(max(device, 0), 2))   // the active device's own LFOs
+        let device = activeDevice
+        let block = LfoParamAddress.blockBase(device)   // the active device's own LFOs
         var i = 0
         while i < LfoKernel.capacity {
             if dirty[i] {
