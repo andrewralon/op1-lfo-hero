@@ -6,7 +6,7 @@ testing records what was *assumed* — not what the code does.
 | plan | status |
 |---|---|
 | op1 lfo hero as an Audio Unit (AUv3 MIDI effect), **release 1.2.0** | 🟡 **in progress**: 1.2.0 ships four things in one App Store record: the iOS app, the iOS plug-in, the Mac app (new: the full app) and the Mac plug-in (✅ passed in Logic 2026-12-01). See the tracker at the top of the plan |
-| op1 lfo hero in Ableton Live (VST3 / Max for Live) | 🟡 **researched 2026-12-02**: the Audio Unit cannot work in Live; a VST3 MIDI-out experiment is next (E1-E5 below) |
+| op1 lfo hero in Ableton Live (VST3 / Max for Live) | 🟡 **experiment run 2026-12-02**: the Audio Unit cannot work in Live; a VST3 instrument's MIDI reaches a hardware port but **loses its channels** (result below); decision pending |
 | OP-1 tape level, master EQ, sustain, pitch bend | 🟢 **built** (2026-10-23) — unit-tested, all four measured on an OP-1 from a Mac; not yet driven from the app on the iPad (`HARDWARE_CHECKLIST.md`) |
 | TX-6 FX I / FX II transport buttons | 🟡 **deferred** — not built; open questions below |
 | Volume digits clipped in landscape | ✅ **shipped** |
@@ -595,8 +595,8 @@ the SwiftUI views. What needs Mac work:
 
 # op1 lfo hero in Ableton Live
 
-> 🟡 **Researched 2026-12-02; experiment not run yet.** Branch for the experiment:
-> `feature/ableton-vst3-experiment`, in the worktree `~/Repos/op1-lfo-hero-vst3`. Nothing here
+> 🟡 **Researched and tested 2026-12-02; decision pending.** Branch for the experiment:
+> `feature/ableton-live-vst3` (first `feature/ableton-vst3-experiment`), in the worktree `~/Repos/op1-lfo-hero-vst3`; the plug-in is in `ios/VST3/`. Nothing here
 > changes the shipped Audio Unit or the frozen codes in CLAUDE.md.
 
 ## Finding: the Audio Unit cannot run in Live
@@ -623,7 +623,7 @@ it):
 
 | Route | Reaches the OP-1? | Cost | Open question |
 |---|---|---|---|
-| **Max for Live MIDI device** (`.amxd`) | yes: a MIDI effect slot, `ctlout` | full rewrite of the LFO and the device tables in Max; buyers need Live Suite, or Standard plus the Max for Live add-on | timing at fast LFO rates |
+| **Max for Live MIDI device** (`.amxd`) | yes, on one channel; **several channels from one device is the known problem** (see E5) | full rewrite of the LFO and the device tables in Max; buyers need Live Suite, or Standard plus the Max for Live add-on | timing at fast LFO rates |
 | **VST3 instrument that emits MIDI** | yes, per Ableton's article: a second MIDI track takes "MIDI From" the plug-in's track (lower chooser: the plug-in), and its "MIDI To" is the device | C++ (JUCE): the kernel and device tables are rewritten, the panel redone; a second codebase | **Live merges all channels to one when routing track to track.** The OP-1's tracks are MIDI channels, so per-track CCs may collapse. The article says nothing about the hop to a hardware port |
 | **The Mac app as the sender** (no plug-in) | yes: Live sends MIDI clock over an IAC bus, the app follows it as slave and drives the device | none | follows the clock, not the playhead; the A5 "two senders" warning applies |
 
@@ -638,16 +638,450 @@ with the channels intact?
 
 - [x] E1 🤖 Finding written up (2026-12-02), on `feature/mac-universal-purchase`: it is the only
       line that carries the Audio Unit plan.
-- [ ] E2 🤖 A throwaway JUCE VST3 *instrument*, in `tools/vst3-probe/` on the experiment branch,
-      that sends one CC (value stepping 0-127) on each of channels 1-4 once a second while the
-      transport runs, with no audio. Built with CMake; installed to `~/Library/Audio/Plug-Ins/VST3`.
-- [ ] E3 🙋 In Live: Settings → Plug-Ins → VST3 system folders on, Rescan; load the probe on a
-      MIDI track; second MIDI track "MIDI From" = that track and the probe; monitor In; "MIDI To" =
-      a MIDI monitor app's port (or the OP-1), then each of Ch. 1-4 and "All Channels".
-- [ ] E4 🙋 Read the monitor. **Pass**: CCs arrive on channels 1-4 as sent (with "All Channels",
-      or per-track). **Fail**: all arrive on one channel.
-- [ ] E5 🤖 Record the result here; on pass, plan a JUCE port of the kernel (the maths is small:
-      `LfoKernel.swift`, `DeviceProfiles.swift` → JSON); on fail, plan the Max for Live device.
+- [x] E2 🤖 A throwaway JUCE VST3 *instrument* in `tools/vst3-probe/` (experiment branch): sends
+      CC `20+ch` = `ch*25 + step` on channels 1-4 once a second, no audio, ignores the transport.
+      Built with CMake (JUCE 8.0.6), installed to `~/Library/Audio/Plug-Ins/VST3`. First build was
+      rejected by Live (`plugin has instrument category, but no valid event input bus`, found in
+      Live's `Log.txt`): a VST3 instrument needs a MIDI input bus even if it ignores it.
+- [x] E3 🙋 Done in Live 12.2.7: probe on track 1; track 2 "MIDI From" = track 1 **and the plug-in
+      in the lower chooser (not "Post FX")**, monitor In, "MIDI To" = IAC Driver Bus 1 (its output
+      "Track" switch on, under Settings → Link, Tempo & MIDI). Read with
+      `tools/midi/anymidi "IAC Driver" 10`.
+- [x] E4 🙋 **Result: FAIL for per-channel CCs.** The probe's MIDI does leave Live and reach a
+      hardware port (four CCs a second, none lost), but the channel is whatever the "MIDI To"
+      channel chooser says, never the one the plug-in sent:
+
+      | "MIDI To" lower chooser | CC 21-24 sent on ch 1-4 arrived on |
+      |---|---|
+      | Ch. 1 | ch 1 (all four) |
+      | MPE | ch 1 (all four) |
+      | Ch. 2 | ch 2 (all four) |
+
+      The menu has Ch. 1-16 and MPE only: no "All Channels", no pass-through. This is Ableton's
+      note ("Live merges all MIDI channels to one channel when being routed internally from track
+      to track") plus a chooser that rewrites the channel.
+- [x] E6 🙋 **Result: PASS.** The probe also opens the CoreMIDI destination "IAC Driver Bus 1"
+      itself (raw `MIDISend`, no JUCE `MidiOutput`) and sends CC `40+ch` on channels 1-4, next to
+      the Live-routed CC 21-24, with track 2's "MIDI To" on Ch. 2. 12 s on `anymidi`, 96 messages,
+      none lost:
+
+      | Path | CCs | Arrived on |
+      |---|---|---|
+      | through Live's routing | 21-24 | ch 2 (all four: the chooser rewrites them) |
+      | direct CoreMIDI from the plug-in | 41, 42, 43, 44 | ch 1, 2, 3, 4 (**each on its own**) |
+
+      So a VST3 that owns its output port keeps every channel, with one plug-in and no receiver
+      tracks. Still open: it was tested on IAC, not on the OP-1/TX-6/TP-7 ports; the timing was not
+      measured (JUCE forum reports about 11 ms extra and trouble when Live has also enabled the
+      port: leave the device's "Track" output switch **off** in Live's MIDI Ports, or Live and the
+      plug-in both write to it); the plug-in must find the right port itself (a port picker in the
+      panel); and the probe ignores the transport, so the LFO clock from the host is untested.
+- [x] E7 🙋 **Result: PASS on the real OP-1 Field over USB-C.** The probe's direct path now targets
+      the "OP-1" CoreMIDI destination and sends CC 10 (pan) once a second, one value per channel.
+      The OP-1's own MIDI monitor showed:
+
+      ```
+      CONTROL 01 10 0
+      CONTROL 02 10 42
+      CONTROL 03 10 84
+      CONTROL 04 10 127
+      ```
+
+      All four channels arrived intact, each with its own value, from one VST3 instance with no
+      receiver tracks, with Live's own "Track" output for the OP-1 port off. (The knob positions
+      on the mixer screen were not reported; the monitor line is the proof of delivery.) Timing is
+      still unmeasured, and the TX-6 and TP-7 were not tried.
+- [x] E8 🙋 **Result: host sync works, and the timestamped direct send is as steady as Live's own.**
+      Live 12.2.7, 120 bpm, 48 kHz, 512-sample buffer (output latency 12.9 ms), transport started
+      mid-window. The probe sends a CC on every 16th of the host playhead (`getPlayHead()`: bpm,
+      ppq, playing) by three paths to IAC; `tools/midi/miditimes` stamps each arrival.
+
+      | Path | spacing, ms (ideal 125.00) | sd | 16ths skipped or repeated |
+      |---|---|---|---|
+      | through Live's routing (CC 21) | 125.00 | 0.02 | 0 |
+      | direct, sent "now" (CC 41) | 124.97, range 117-128 | **4.81** | 0 |
+      | direct, timestamped to the 16th (CC 61) | 125.00 | 0.04 | 0 |
+
+      Against the Live-routed copy of the same 16th: the "now" path lands 16.7 ms early with
+      3.1 ms of jitter, the timestamped path **11.6 ms early with 0.03 ms of jitter**.
+      - Nothing was sent until play was pressed (16 s of silence first); no 16th was lost.
+      - **Send "now" is not good enough:** it is quantised to the audio block (about 10.7 ms
+        here), so an LFO would stair-step by a block. Timestamp every send to the event's own
+        moment (`MIDISend` with now + sample offset) and the jitter disappears.
+      - The 11.6 ms is Live delaying its own routed MIDI by the output latency (12.9 ms) so it
+        lines up with its audio; a direct send is not delayed. The "about 11 ms" in the JUCE
+        forum posts is probably this, the other way round: the direct path is not slow, Live's
+        routed path is late. Fine for CC automation to a hardware device; if exact alignment with
+        Live's own audio ever matters, the plug-in needs an offset setting (it cannot read the
+        host's output latency).
+      - **Other buffer sizes (same project, 120 bpm, 48 kHz):**
+
+        | Buffer | Output latency shown | "now" path sd | timestamped sd | timestamped vs Live-routed |
+        |---|---|---|---|---|
+        | 128 | 4.92 ms | 0.92 ms | 0.13 ms | 3.67 ms early |
+        | 512 | 12.9 ms | 4.81 ms | 0.04 ms | 11.6 ms early |
+        | 1024 | 23.6 ms | 7.45 ms | 0.05 ms | 22.2 ms early |
+
+        The timestamped path is steady at every size (sd 0.13 ms or better, no skipped 16th). The
+        "now" path gets worse with the buffer. The gap to Live's routed MIDI is the output latency
+        less about 1.3 ms (12.9 → 11.6, 4.92 → 3.67, 23.6 → 22.2), at all three sizes, which confirms it is Live's latency compensation
+        and not a cost of the direct send. (A first 128 run read nothing: the wrong project was
+        loaded.)
+      - **OP-1 over USB (E9, 2026-12-03): future timestamps are honoured.** `tools/midi/futuresend`
+        sent four pans stamped 3 s apart in one call; the OP-1's monitor showed them one at a
+        time, in order (by eye). The USB delay itself is unmeasurable (the OP-1 transmits nothing
+        back) and is common to every route anyway.
+      - Not done: the USB delay itself
+        (IAC was the receiver, so the USB driver's own delay is not in these numbers); loop,
+        tempo changes and a stop mid-run.
+- [x] E5 🙋 Decided 2026-12-03: **plan the single direct-send VST3** (E6-E9); the plan is below. Building
+      starts with the spike (V0). What the results left:
+      - **One VST3 that sends straight to the device's CoreMIDI port (E6):** the leading option now:
+        one plug-in, all channels. Needs the timing and the real-device checks listed under E6.
+      - **One VST3 instance per OP-1 track, each with its own receiver track** (Ch. 1-4 fixed in
+        that track's "MIDI To"): works in principle, untested beyond this probe. Eight tracks to
+        set up for four OP-1 tracks, and the master needs a fifth pair. A heavy setup to ask of
+        users.
+      - **Max for Live MIDI device**: sits in the MIDI effect slot. **Not the clean answer I first
+        wrote.** A Cycling '74 forum thread ("M4L: About multiple midi channel outputs in Ableton
+        Live", date not seen) says an M4L device "cannot" output to several channels and that
+        Cycling '74 support called it "a 100% Ableton issue"; an Ableton forum thread (Live 10.1/11
+        era) says M4L MIDI effects were forced to channel 1 between devices. Workarounds found
+        there, none tested here: the "MaxForLive Control Surface" API (multi-channel, but low
+        priority, so loose timing: probably fine for CCs); `[send]`/`[receive]` broadcast to
+        16 External Instrument devices that each pass one channel (works inside one track's
+        Instrument Rack); the community external `imp.midiout`; tagging each message with a CC
+        that names its channel, then one track per channel.
+      - **Mac app as clock slave**: no plug-in, nothing to build.
+      The probe itself should be deleted once this is decided.
+
+## The real plug-in: scope and plan (2026-12-03)
+
+Written for the person deciding whether to build it. Rough effort figures are mine, not
+measured: treat them as ±50%.
+
+### What it is
+
+One VST3 instrument (`op1 lfo hero`) for Live on the Mac. The host's playhead and tempo drive the
+same LFOs as the Audio Unit; the generated CCs go **straight to the device's CoreMIDI port**,
+timestamped to each LFO tick (E6-E9). No receiver tracks, every channel kept, one plug-in per
+device.
+
+### Decision: reuse the Swift engine, do not rewrite it
+
+| | A. Swift engine behind a C ABI, thin C++ shell (**recommended**) | B. Rewrite in C++ / JUCE |
+|---|---|---|
+| Engine | the shipping `LfoKernel` / `LfoRenderCore`, unchanged maths | a second kernel, held in step by tests |
+| Panel | the shipping SwiftUI panel in an `NSView` | a new JUCE panel |
+| Device tables | `DeviceProfiles.swift`, one source of truth | a generated copy, or a second set to edit |
+| Saved state, presets, parameter meanings | identical to the AU (state version 4) | reimplemented |
+| Windows | **no** | possible, but CoreMIDI is gone too, so it is a separate port anyway |
+| Licence | VST3 SDK is MIT since 3.8 ([Steinberg](https://steinbergmedia.github.io/vst3_dev_portal/pages/VST+3+Licensing/VST3+License)) | JUCE 8: free Starter tier, Indie $40/user/month or $800 perpetual, Pro $175/month or $3500 (launch coverage; the revenue limits I found conflict: check [JUCE's page](https://forum.juce.com/t/revenue-limits-for-juce-tiers/61058) before relying on any) |
+| Cost | smaller, but the Swift-in-a-VST3 link is unproven (V0) | larger, and the two engines can drift |
+
+Why A: the engine is already isolated from the host (`LfoRenderCore` takes timing and events in
+and hands MIDI out; the `AUAudioUnit` is "thin glue", 392 lines), it is the one piece with a test
+suite that pins its bytes (parity, restatement, real-time), and the Logic and Live versions then
+cannot disagree. B only wins if Windows matters, and Windows is a separate port under either
+option (the kernel uses `os_unfair_lock` and Foundation; the direct send is CoreMIDI).
+The probe's JUCE was for the experiment only and is not carried over.
+
+### What carries over, what is new
+
+| Unchanged | Touched | New |
+|---|---|---|
+| `LfoKernel` maths, `LfoParamTable`, `LfoParamAddress` (the ~96 parameters, addresses frozen), `LfoParamNames`, factory presets, `LfoStateMigration`, device profiles, `LfoPanelView` layout | `LfoRenderCore.render` takes `UnsafePointer<AURenderEvent>` (an AU type): give it a plain event list, and the AU glue builds that. `LfoPanelSource.set` takes `AUParameterAutomationEventType`: give it its own touch/value/release enum | a C ABI over the render core; the C++ VST3 shell (`IComponent`, `IEditController`, `IPlugView`); the direct MIDI out (port discovery, picker, timestamped send); packaging |
+
+Size of what exists: `LfoKernel.swift` 1234 lines (kernel, parameter table, render core),
+`DeviceProfiles.swift` 449, `LfoPanelView.swift` 1261, AU glue 392. The shell is new code, a few
+hundred lines of C++ plus a few hundred of Swift glue.
+
+### Steps
+
+- [x] V0 🤖 **Spike, one to two days, and the go/no-go. PASSED 2026-12-03 (notarization not yet submitted; result below).** `LfoRenderCore` behind `@_cdecl`
+      functions in a static library; a bare VST3 built on the SDK that loads it, reads the
+      playhead and sends one timestamped CC to the OP-1. Pass: Steinberg's `validator` passes, Live
+      loads it, the CC reaches the OP-1, **and the bundle signs and notarizes** (a Swift library
+      inside a C++ bundle is the unproven part). If any of those fails, fall back to B or stop.
+      **V0 result** (`tools/vst3-engine/`, commits `6193b23` and after):
+      - The shipping engine (`LfoKernel`, `Models`, `DeviceProfile(s)`, `LfoParamNames`, unchanged,
+        not copied) compiles with the real-time checks on into a universal static library of
+        about 550 KB behind nine `@_cdecl` functions. A C++ harness drives it with no host and
+        gets the same CCs as the app (volume CC 7, pan CC 10, ...).
+      - A bare VST3 on the Steinberg SDK v3.8.1 (MIT) links it. **Steinberg's validator: 47
+        passed, 0 failed.** The bundle is universal (arm64 + x86_64), 804 KB, exports only
+        `GetPluginFactory`, `bundleEntry`, `bundleExit` (with the SDK's export list; without it
+        every Swift symbol is exported), and depends only on system libraries: the Swift
+        runtime comes from `/usr/lib/swift` on macOS 14+, nothing is bundled.
+      - It **signs with the hardened runtime** under the Developer ID Application identity and
+        the signature verifies; `spctl` says "Unnotarized Developer ID", as expected. **The
+        notarization upload has not been run** (it sends the binary to Apple); that is the one
+        part of the pass criterion still open.
+      - **In Live 12.2.7 on the OP-1 over USB-C:** it loaded (Live's log: "plugin processor
+        successfully loaded"), the host reports playing, tempo 120 and the beat advancing, and
+        the OP-1's monitor showed the generated `CONTROL 01 10 ...` pan values. A second copy
+        sent to the IAC bus arrived at about 48 CC/s. Messages are timestamped sends.
+      - **One unexplained first run:** the first build, loaded into a Live session that had
+        been open for hours, put nothing on the OP-1's monitor. After a Live restart, with the
+        same send path plus logging and an IAC mirror, it worked (the log shows the port found);
+        **the original build, rebuilt from its commit, also worked after a restart** (with the
+        two old probe tracks deactivated), so the first failure did not reproduce and its cause
+        is not established. Suspects: the port is
+        looked up once, when the plug-in is activated, so an endpoint that appears later or goes
+        stale is never found (V3 must look it up again, and on a CoreMIDI change
+        notification); or a stale plug-in copy in the long-running Live. V3 now looks the port up
+        again every second and was tried by unplugging and replugging the device (below). The user
+        confirms no automation ("Device On" or other) was in the set for that first run, so that is
+        not the explanation; closed, not pursued further.
+      - Known gaps in the spike, all on the plan: no parameters, state or presets (Live logs
+        "couldn't get processor state: not implemented"), no panel, no port picker, a hard-wired
+        slot, and `render` is fed no host events (no on-note one-shots).
+- [x] V1 🤖 **Neutral event input** (done 2026-12-03 on `feature/render-core-neutral-events`, `71f9a1a`; **a Logic pass by you is still open**, see below) on `LfoRenderCore.render`, a separate change to the *shipping*
+      Audio Unit: it must pass the parity, restatement and real-time tests, `auval`, and a Logic
+      check, and be mergeable without the VST3. Do it as its own PR.
+      **V1 result:** `LfoRenderCore.render` gained an `inEvents:count:` entry point over a new
+      `LfoInEvent` (a parameter change or a MIDI message); the Audio Unit's `events:` entry
+      point now converts its `AURenderEvent` list into a fixed 2048-event buffer and calls the
+      same body, so `OP1LFOHeroAudioUnit.swift` is **untouched**. The merge, the note-on trigger
+      and the pass-through are the same code. Eight new tests pin the two paths to identical
+      output (parameters, pass-through order, mixed lists, one-shot triggers, nil and negative
+      counts, the length cap, overflow counted in `inDropped`). **380 tests pass on iOS and on
+      macOS** (the real-time, parity and restatement suites included, so `@_noLocks` still
+      accepts the render path), and **`auval` passes twice** on the changed build. Not done:
+      a pass in Logic with a real project (yours), and the PR (not opened; your call).
+      The change is not on this branch yet: merge `feature/render-core-neutral-events` before V2.
+      Side effect worth knowing: running the Mac tests from a second worktree **re-registers that
+      worktree's plug-in over yours** (it did, and I restored the original with `pluginkit`).
+- [~] V2 🤖 **VST3 shell** (built and validator-clean 2026-12-03; **not yet tried in Live**): ~96 parameters from `LfoParamTable` (same addresses, names and value
+      strings), state and presets (the AU's state dictionary, so a preset means the same in both),
+      `ProcessContext` → `LfoHostTiming` (tempo, `projectTimeMusic`, time signature, playing),
+      parameter changes → `set`, incoming notes → the on-note one-shots, the kernel's events out.
+      **V2 result:**
+      - **V2a, on the shipping branch** (`d0652ca`, `feature/render-core-neutral-events`): the AU's
+        parameter list lived inside `LfoParameterTree` in the AU glue, so the VST3 could not have
+        shared it. It is now `LfoParamDescriptors.all` (shared engine code; the AU builds its tree
+        from it), and the state upgrade is `LfoStateMigration.migrate`. **`auval`'s published
+        parameter listing (96 parameters, ID hashes, names, ranges, strings, groups, presets) is
+        byte-identical before and after**; 388 tests pass on iOS and macOS.
+      - **V2b, the shell** (`tools/vst3-engine/`): the C interface now covers events, the
+        descriptors, presets, state and device port names; the VST3 exposes the 96 parameters (ids =
+        engine addresses, one unit per lfo and "stop", menus as string lists, bpm and 0-99 as ranges),
+        the factory presets as a program list, the JSON state, `ProcessContext` → host timing, parameter
+        changes and notes → engine events, and timestamped CoreMIDI out to the current device's port.
+        **Steinberg's validator: 47/47** with real parameters and state; a host-less C++ harness checks an
+        LFO configured only through parameter events, notes passing through in time order, state round
+        trip, migration and presets.
+      - Decisions: parameter ids are the engine addresses (frozen with them); notes pass through to the
+        device (a MIDI clip on the track plays the device, in step with the LFOs); the class id is still
+        the spike's (never released), and **freezes at the first release**. A program change applies
+        the preset in both the processor and the controller from the same table.
+      - Not done: any panel (V4), the port picker and hot-plug (V3; the port is still looked up once),
+        `Live` trial of parameters, presets, save and reopen, and notes through the plug-in (V5).
+      - **First look in Live 12.2.7 (2026-12-03):** the engine ran from the plug-in's default state
+        (the "screenshot" preset's three LFOs) and changed the OP-1's parameters (user: "pass").
+        **Automation is not reachable yet**: the track's automation Control chooser lists only
+        "Device On". Per Ableton's manual
+        ([Using Plug-Ins](https://www.ableton.com/en/live-manual/12/using-plug-ins/)), Live shows up to 64
+        of a plug-in's parameters as sliders and, above that, opens an **empty panel that the user
+        fills by "Configure"-ing**, i.e. by touching controls in the plug-in's own window; the
+        automation chooser lists only what is configured. This plug-in publishes **96**, and has no
+        window yet, so there is nothing to touch. **Consequence for V4:** the panel is not just
+        polish, it is how Live users reach automation. Every edit in it must go through the
+        controller's `beginEdit` / `performEdit` / `endEdit`, or Live neither configures nor records
+        it (the AU panel's `.touch` / `.release` events are the same idea). Worth checking whether to
+        publish fewer than 65 parameters to Live (for example by leaving the three per-device param
+        menus as one visible menu), which would fill the panel automatically.
+- [x] V3 🤖 **MIDI output** (done 2026-12-03; unplug and replug tried in Live, below): find the port from the device profile's name tokens; a port picker
+      saved in the state; hot-plug (unplugging leaves stale endpoints, see `tools/midi/README.md`);
+      every send timestamped (now + the event's sample offset, as in E8); on stop, the existing
+      hold / return-to-rest; post `PluginPresence` so the app's two-senders warning works.
+      **V3 result so far:** `PortRouter` in the shell owns the CoreMIDI client and port and, once a
+      second on its own timer (never the render thread), looks for each of the three devices' ports again,
+      skipping offline endpoints, and posts `PluginPresence` for a device it has sent to since the last tick
+      (the app's two-senders warning). The render thread only reads an atomic endpoint and calls `MIDISend`.
+      CoreMIDI's own change notification was not used: it reaches only a thread with a run loop, which a
+      host may not give a plug-in. So an unplugged and replugged device is found again within a second,
+      with no reload (the unexplained first run of V0 was the port looked up once). The log says
+      "olfh: device N port found / lost" on each change.
+      **V2 in Live:** notes in a MIDI clip on the track reached the OP-1 (three notes, on channel 1), and the
+      device's own on/off switch stops and starts both the LFOs and the CCs. **Also found:** the shipping
+      project builds in **Swift 5 language mode** (`SWIFT_VERSION = 5.0`); the library build now does too
+      (Swift 6 rejected `PluginPresence`'s monitor class, and building the engine in a different mode
+      than it ships in would have been the wrong fix). Not yet tried: save and reopen a set.
+      **V3 in Live (OP-1 over USB-C, unplugged for 11 s while playing):** the log says "device 0 port lost"
+      at 14:52:50 and "port found" at 14:53:01, the plug-in was not reloaded, and the presence posts
+      stopped for exactly that stretch and resumed the second the port came back. **Not verified:** that
+      the OP-1's monitor resumed (not reported). **Correction to what I first concluded:** the other
+      gaps in the posts (3-4 s long, outside the unplugged stretch) were **not** the engine sending only on
+      a change of value, as I wrote first. The Live set had a **stepped "Device On" automation lane**
+      on the track (off, on, off, on over the 5-bar loop), and a switched-off device is not processed,
+      so it posts nothing: that explains them, and also why the test needs that lane cleared. The change
+      I made on that wrong reading stays, because it makes the VST3 follow the Audio Unit's presence rule
+      (post for the current device while the host is playing and something has been sent, or while
+      something went out in the last 3 s), but the "slow LFO makes the warning flicker" problem was
+      **never demonstrated**. Built and validator-clean, **not yet seen in Live**. The port-lost and
+      port-found log lines come from the router's own timer, so the automation did not touch them.
+      **For every Live test of this plug-in: clear or deactivate automation on the track first.**
+- [x] V4 🤖 **Panel** (done 2026-12-03, tried in Live; the port picker is not built, see below): decouple `LfoPanelSource` from the AU type, host the SwiftUI panel in an
+      `IPlugView` (`NSView`, resizing, Live's window rules), add the port picker, and a status
+      line for Live: stopped, no port found, and "turn off this port's *Track* output in Live's
+      MIDI settings" (the conflict found in E7; the plug-in cannot see that switch).
+      **V4 result so far** (`tools/vst3-engine/`): the full shipping SwiftUI panel (`LfoPanelView`,
+      `LfoChipText`, `Theme`, `WaveformView`, not copied) is compiled into the library with a small Swift
+      host (`OlfhPanel.swift`) that puts it in an `NSHostingView` the C++ shell adds to the host's window
+      (`IPlugView`, `CPluginView`, NSView only). **Edits:** the panel's `.touch` / `.value` / `.release`
+      become `beginEdit` / `performEdit` / `endEdit` on the controller (and update the controller's own
+      value), which is what lets Live configure, record and automate a parameter; reads come from the
+      controller's parameters. **Live state** (waveform, tempo, per-slot levels, "running") comes from the
+      engine, which the processor now creates in its constructor and shares with the controller through
+      a message (an id into a process-wide registry; each side holds a reference). The footer says
+      "midi out: <device token>" or "no <token> port found" from the router. **Checks:** validator 47/47,
+      host-less C++ harness, and `panel_smoke` (the panel attached to an off-screen window with the
+      engine running at 120 bpm renders correctly: header, three live LFOs, slot list, editor, footer).
+      Found on the way: the events buffer was sized in code I moved, and the validator's
+      parameter-change test crashed on a null pointer; fixed. **No decoupling of the panel from AU
+      types was needed** (the plan expected one): the library is macOS-only and the AU types exist there.
+      Not done: the **port picker** (the device's port is still chosen automatically by name), keyboard
+      behaviour inside Live's window (typed values), window resizing.
+      **In Live 12.2.7 (2026-12-03):** the panel opens from the device title bar's wrench in a floating window
+      ("op1 lfo hero/3-op1 lfo hero") and matches the Logic panel (header, waveform, slot list, editor,
+      footer: "stopped: press play in your host · midi out: op-1"). Live's own device strip stays empty
+      (96 parameters > 64, so no automatic sliders) and **a VST3 cannot draw into it** (only Max for Live
+      can), so there is no way to put a "mini display" there. "Configure" (the hand icon) works: touching a
+      control in the panel adds it to the strip as a slider (it took "1 track", "1 invert", "1 on",
+      "1 op1 param"), which is also what makes it appear in the automation chooser. **The user does not
+      like how Live shows them** (enumerated parameters as a slider with a triangle and the value as
+      text), accepted for now. What is ours to improve: the parameter names, their order, and a short
+      title for narrow displays (`shortTitle`); not how Live draws a menu.
+      **V4 in Live, user checks (all pass):** with the panel open the waveform and the bpm readout move on
+      play; a change in the panel (center, track) reaches the OP-1's monitor; typing a value (double-click
+      a number, Return) takes; a configured parameter ("1 on") appears in the automation Control chooser
+      and automates. The **port picker was not built**: the automatic match by device name has worked on
+      the OP-1; build it if a second device of one kind, a Bluetooth port name, or a request makes it
+      worth it (a VST3-only bar around the shared panel would do it without touching the Audio Unit's).
+      **Port picker (2026-12-03, built, not yet tried in Live):** a bar under the shared panel, "midi port
+      [auto ▾]", in the VST3 only (the Audio Unit's panel is untouched: in an AU the host routes the MIDI).
+      The menu lists the online MIDI destinations; the choice is per instance, applies to whatever device
+      is selected, is told to the processor by a message (`olfh.port`) and **saved in the plug-in's state**
+      (`olfh.port` beside the engine's values; a state with none means "by the device's name"). A chosen
+      port that is not there shows "not found" in orange and the footer says no port. Also fixed, from
+      Live's log: it warned that `setProcessing` was not implemented and could not map the program-change
+      parameter to a MIDI channel (now `getUnitByBus` answers for the event input). Checks: validator
+      47/47; the harness round-trips the chosen port through the state; `panel_smoke` renders the bar.
+      **Port picker, revised after the user's first look (2026-12-03):** the bar under the panel was ugly
+      ("it works"), so it moved into the footer row after "on stop", drawn like the panel's own menus, and
+      the status shortened from "stopped: press play in your host" to "stopped". That needed a hook in the
+      **shared** panel (on the shipping branch, `bab7012`, `4568b19`): `LfoPanelSource.footerMenu`
+      (default nil) and `LfoPanelMenu`, a fixed-width field that cuts a long name in the middle
+      ("Akai Net…Control" vs "Akai Net…- MIDI"; tail-cutting made two Akai ports read the same). **The Audio
+      Unit has no such menu: the Mac app's own panel snapshot (`--panel-snapshot --stopped`) is byte for byte
+      identical before and after (sha 1b8212824d5895f2)**, and 388 tests pass on iOS. The footer's "midi out:
+      <port>" text, which repeated the menu, now says something only when there is a problem ("no op-1
+      port found"). Rendered host-less (`panel_smoke`, with `STOPPED`, `PORT`, `DETAIL`) for a long name, the
+      stopped state and the no-port case; **not yet tried in Live**.
+      **Port picker in Live, user checks (2026-12-03, all pass):** the footer reads as intended ("midi port"
+      beside "when stopped" and "on stop", "stopped" at the right); choosing IAC Driver Bus 1 moves the output
+      there (checked from the Mac: CC 46 and 48 on channel 1 at about 20 messages a second each, and the
+      clip's notes passing through, on the IAC bus, with the OP-1's monitor quiet); "auto" and the OP-1
+      both reach the OP-1; the choice survives saving and reopening the set. With the OP-1 off or unplugged
+      the footer said "stopped · no op-1 port found" and the menu did not list it (correct). Live's log no
+      longer has the `setProcessing` or program-change-mapping warnings, and says "Found 16 program change
+      parameters for plugin op1 lfo hero".
+      **Logic pass of the shipping changes (2026-12-03, user, all pass):** with the build that has the neutral events,
+      the shared parameter list and the footer hook registered, Logic Pro shows the panel as before, opens an
+      existing project with its saved settings, lists the presets under **Setting → AU Presets** (three, now
+      "pulse flute-peggios" first, then the other two) and the status row says "stopped" (the AU's
+      wording changed to match the Live plug-in's). The status row's "midi out connected" stays: Logic has no port
+      menu, so it is the only place that says whether the host's MIDI out is wired. Also changed in that round:
+      the first factory preset was renamed "screenshot" → "pulse flute-peggios" (contents and position
+      unchanged). 388 tests pass on iOS and macOS, `auval` passes, and `tools/au-host/audiff` against the
+      earlier build differs only in that preset's name. The user keeps this build registered.
+      **Device auto, the track rule and the new defaults in Live (2026-12-03, user, pass):** with a TP-7 and then
+      an OP-1 plugged in, hot-swapping between them made the **device** menu and the **midi port** menu read
+      "auto (tp7)" then "auto (op1)" correctly; the track buttons a parameter cannot use are dimmed (no m on
+      volume, no 1-4 on pitch bend); a new instance says "on stop: reset". Why the TP-7's pitch bend did nothing
+      before: it is a master-only control, the slot was on track 1, and the engine had no output for that
+      pairing. The engine now drives the master for a master-only parameter whatever the track says, and the
+      panel shows and enforces it. Logic got the same device menu ("auto (...)" from a scan of the MIDI
+      destinations by the profiles' name tokens) through one shared rule, `LfoDeviceAuto`.
+      **Per-device LFOs (2026-12-03, built and tested; not yet tried in Live or Logic):** the user found that LFO
+      1, 2... carried over when the device changed, and asked for a saved set per device. Each device now has its
+      own block of 8 slots: the OP-1's is the original (addresses 100-259), the TX-6's starts at 300 and the TP-7's at
+      500 (`LfoParamAddress.blockBase`, `slot(_:_:device:)`); the engine builds only the active device's block
+      (`rebuild`, `apply`), and a device change swaps the whole set. The TX-6 and TP-7 sets **start with every LFO
+      off** (the user's call: so plugging a device in moves nothing); the OP-1 keeps its three. Published
+      parameters: 96 -> **224** (the header, the OP-1's lfos, 72 for each of the other two, the stop group).
+      **Migration (state version 5):** a state from before had one shared set; each device's block starts as that
+      set, with that device's own param, so a project behaves as it did and then diverges. Factory presets
+      stay the OP-1's and touch only its block. **A mistake caught by auval:** my first version kept the old
+      per-device `param` addresses (offsets 10 and 11) as aliases of the new ones and published both; `auval`'s
+      "parameters retain value" check failed on exactly those 16, because two published parameters shared one
+      storage cell. The old pair is no longer published (only read from a saved state); the AU is unreleased, so
+      nothing public depends on them. Checks: 402 tests pass on iOS and macOS (new: defaults off, each device keeps
+      its LFOs, the version 4 -> 5 migration, track rules); `auval` passes (224 parameters); the host-level MIDI of the
+      OP-1's run differs from the original build only by three messages at the stop (the new on-stop reset).
+      Also decided in this round: new instances default to **on stop: reset**, untouched LFO centres are **49**.
+- [ ] V5 🙋 **Test in Live on the Mac:** write and read automation, save and reopen a set,
+      presets, loop, tempo change, stop mid-run, several instances, 128 / 512 / 1024 buffers, the
+      OP-1, and the TX-6 and TP-7 if you have them. This is the part only you can do.
+- [~] V6 🤖/🙋 **Package** (signed, **notarized and stapled** 2026-12-03; the docs page is drafted; release steps and the decision in V7 are open): arm64 + x86_64, Developer ID signing and notarization (the Apple
+      Developer membership you have covers it), installer or DMG, install to
+      `/Library/Audio/Plug-Ins/VST3`, uninstall, a "Live setup" page in the docs. **Not
+      distributable through the Mac App Store** (it cannot install into the plug-in folders), so
+      it is a separate download, not part of the App Store record.
+      **V6 so far** (`tools/vst3-engine/package.sh`, `dist/install.txt`): the bundle is now **"op1 lfo hero.vst3"**,
+      identifier `com.andrewralon.op1-lfo-hero.vst3` (**freezes at the first release**, with the class ids),
+      version **1.2.0** (the apps' version), copyright "© 2026 andrew ralon". The script builds the engine
+      library and the VST3 (universal arm64 + x86_64), runs Steinberg's validator (47/47), signs the bundle with the
+      **Developer ID Application** identity and the hardened runtime (found in the keychain), and makes a 1.0 MB
+      disk image (`op1-lfo-hero-1.2.0-vst3.dmg`) with the bundle, a shortcut to `/Library/Audio/Plug-Ins/VST3`
+      and a read-me. Checked: the image's signature, the bundle inside verifies, `spctl` says "Unnotarized
+      Developer ID" (expected). **No pkg:** the keychain has no "Developer ID Installer" identity, and an image
+      needs none. **Notarization not run** (it sends the file to Apple): the script does it, and staples, when given
+      a notarytool profile or the App Store Connect key variables fastlane already uses. **Open:** the "Live
+      setup" page for the docs; an uninstall note; whether the image should install to the user or the system
+      folder (it offers the system folder, which asks for a password; the user folder needs none).
+      **Notarization (2026-12-03):** `package.sh`, run with the App Store Connect key fastlane uses (loaded from
+      `ios/fastlane/.env`, never printed), built the release in its own folder (`build/cmake-dist`, dev link off,
+      so a running Live's copy is untouched), validated it (47/47), signed it, and submitted the disk image:
+      **status Accepted** (submission id c09f0349-248b-45dd-bd6e-a5fd6b3e2c22), stapled, and `spctl` says
+      "Notarized Developer ID". So **a Swift library inside a C++ VST3 does pass Apple's notary service**, the
+      last unproven part of V0's pass criterion. The image is 1.0 MB: `build/dist/op1-lfo-hero-1.2.0-vst3.dmg`
+      (not committed; rebuilt by the script). It holds the signed bundle, a shortcut to the system VST3 folder and
+      a read-me. A side note: sourcing the `.env` printed `unmatched "` at line 21 (harmless here).
+      **The probe is gone from the branch** (`tools/vst3-probe/`, the JUCE experiment). Its installed copy
+      (`op1 lfo hero VST3 probe.vst3` in the user's plug-in folder) stays until the user removes tracks 1 and 2,
+      which reference it, from the Live set.
+- [ ] V7 🙋 **Decide how it is released:** free or paid, where it is sold (merchant-of-record
+      options were researched in this thread), the name, and support.
+
+Rough effort: V0 1-2 days, V1 1, V2 3-4, V3 2, V4 3, V5 2 (your time), V6 3: **about three
+weeks of focused work**, most of it before anything is visible. Only V0 is worth committing to
+now.
+
+### Rules the VST3 inherits
+
+- **Frozen at its first release**, like the AU: the VST3 class ID (a new GUID, never the AU's
+  `aumi`/`olfh`/`Arln`), parameter addresses and meanings, the state format, preset order, the
+  presence notification name. Live sets store all of them.
+- **Same version number as the iOS and Mac apps** (`notes/SHIPPING.md`).
+- The render path stays real-time: `@_noLocks`, no allocation, nothing new that waits. The C++
+  shell must not allocate or lock in `process()` either.
+- A hardware port written by two things at once is a bug: the shell must never open a port Live
+  has switched on without telling the user, and the app's "plug-in is sending" warning must see it.
+
+### Risks, most likely first
+
+1. **Swift inside a VST3** (V0): linking, the Swift runtime on macOS 14+, notarization. Never
+   done here.
+2. **Live's own port handling:** the *Track* switch conflict is a setup step users can get wrong;
+   the plug-in cannot detect it. Mitigation is the status line and the setup page.
+3. **Touching the shipping AU** (V1): a regression there costs more than the whole VST3 gains.
+   Mitigation: its own PR, the existing test suites, `auval`, a Logic pass.
+4. **Windows users** get nothing from this. If that matters, it is a separate C++ port of the
+   kernel with a different MIDI layer.
+5. **Live-only behaviour not yet seen:** loop, tempo changes and a stop mid-run were never run
+   against the probe.
 
 Delete `tools/vst3-probe/` after E5 unless the port goes ahead. The probe is not a product and
 must never be shipped.

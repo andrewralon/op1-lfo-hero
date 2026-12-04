@@ -18,6 +18,7 @@ Auto-detected from the MIDI endpoint name, with a manual override in settings. S
 |---|---|---|
 | `ios/` | SwiftUI iOS app | **Main deliverable** — active development |
 | `ios/AUExtension/`, `ios/MacApp/` | The same LFOs as an Audio Unit MIDI effect for Logic Pro (macOS, plus iOS) | Shipped inside the iOS app's App Store record; see "Audio Unit plug-in" below |
+| `ios/VST3/` | The same LFOs as a **VST3 for Ableton Live** (macOS): the shipping Swift engine and panel behind a C interface in a C++ shell | Built, validated, tried in Live 12.2.7 on an OP-1, signed and notarized as a disk image; **not released**. See "Ableton Live plug-in" below |
 | `src/` | PyQt6 desktop app (macOS/Windows/Linux) | Reference — original implementation, not actively extended |
 | `src/web/` | Mobile remote-control web UI, served by `src/server.py` over local WiFi | Companion to the Python app, not standalone |
 
@@ -204,6 +205,75 @@ prints (`wrote <path>`). Copy the result to `/tmp/claude-ss/` with the other scr
 (automatic signing with the App Store Connect key; the iOS lanes keep using `match`). The Mac app
 has its own build numbers, but always the iOS app's version. The steps are in `notes/SHIPPING.md` ("Mac app
 and plug-in").
+
+## Ableton Live plug-in (VST3, `ios/VST3/`)
+
+Live cannot host the Audio Unit (it lists no `aumi` plug-ins, and an AU has no MIDI out there), and Live merges
+every MIDI channel to one when it routes MIDI between tracks. So this is a **VST3 instrument** that opens the
+device's CoreMIDI port itself and sends straight to it, keeping all channels. The evidence, the measurements and
+every decision are in `notes/RESEARCH.md` ("Ableton Live: MIDI out of a VST3 plug-in") and `notes/PLANS.md` ("op1
+lfo hero in Ableton Live"). The user-facing page is `docs/live.html` (not linked from the home page until release).
+
+What it is: the **Audio Unit's own parts, not a rewrite**, compiled into a static library by `build.sh`: the
+engine (`LfoRenderCore`, which also resolves "auto"), the MIDI out (`LfoMidiOut`: port scan, timestamped direct send,
+"a plug-in is sending"), the parameter list, presets and state migration, and the panel (`LfoPanelView`). They sit
+behind a C interface (`OlfhCAPI.swift`, `olfh.h`), driven by a thin C++ shell on the Steinberg VST3 SDK (MIT,
+v3.8.1, cloned into the ignored `build/vst3sdk`). The Logic and Live plug-ins cannot disagree, and both panels have
+the same fields, menus (device with auto, presets, midi port) and status line.
+
+| File | Role |
+|---|---|
+| `OlfhCAPI.swift`, `olfh.h` | the C interface: events in, MIDI out, the parameter list, presets, state, the port |
+| `OlfhPanel.swift` | the shipping SwiftUI panel in an `NSHostingView`, answering the same `LfoPanelSource` as the AU's |
+| `Source/OlfhPlugin.cpp` | processor, controller and view: no MIDI, device or state logic of its own |
+| `build.sh`, `CMakeLists.txt`, `package.sh` | library, plug-in, and the signed (and notarized, with credentials) disk image |
+| `harness.cpp`, `panel_smoke.mm` | host-less checks of the C interface, and the panel rendered off-screen to a PNG |
+
+Rules, because some of them are not obvious:
+
+- **Frozen at the first release**, like the AU: the VST3 class ids (in `OlfhPlugin.cpp`), the bundle identifier
+  `com.andrewralon.op1-lfo-hero.vst3`, the parameter ids (= the engine's addresses, the same as the AU's), the state
+  format (the AU's `fullState` content as JSON, `op1lfohero.port` included; the pre-release `olfh.port` and
+  `olfh.deviceAuto` keys are migrated), preset order. Live sets store them.
+- **The parameter list is `LfoParamDescriptors.all`** (`LfoParamNames.swift`): the AU's tree and the VST3 both read
+  it. Never edit one side's copy. `LfoStateMigration.migrate` is the one state upgrade path. Names, strings,
+  grouping and order are free; identifiers and addresses are not.
+- **Swift 5 language mode** (`SWIFT_VERSION = 5.0`, as every shipping target), nonisolated by default. The library
+  build matches; Swift 6 rejects `PluginPresence`.
+- **Not `kDistributable`**: the processor and the controller share one engine (the panel draws its live state and
+  sets its port), so they must run in one process.
+- **The render thread never allocates, locks or waits**: `process()` packs the host's events into a buffer sized in
+  the constructor (a null `packed` crashed the SDK validator once), reads the factory presets from tables built in
+  the constructor, and calls `olfh_render` and `olfh_midi_send`, both `@_noLocks`. A call with **zero samples** still
+  renders, so its parameter changes land. Port scans and presence posts run on `LfoMidiOut`'s timer. Never call
+  `olfh_set` from `process()`.
+- **Timestamp every send** (`LfoMidiSender` does: the buffer's host time plus each event's sample offset). Sending
+  with timestamp 0 is quantised to the audio block (measured: up to 7.5 ms of jitter at a 1024 buffer). The USB
+  driver honours a future timestamp.
+- **One panel, two sources.** What a plug-in shows belongs in `LfoPanelView` and `LfoPanelSource`, answered by both
+  the AU and `OlfhPanel.swift`; no host gets a control of its own. After touching the panel, render it from both:
+  the Mac app's `--panel-snapshot` and `panel_smoke.mm`.
+- **The version is the apps'**: `CMakeLists.txt` reads `MARKETING_VERSION` from the Xcode project (and stops if the
+  targets disagree) and passes it to the class versions; `package.sh` names the image from the same number.
+- **Do not rebuild the plug-in a running Live has loaded** into its own folder. `package.sh` builds in
+  `build/cmake-dist` with the dev link off; a normal dev build (`build/cmake`) links itself into
+  `~/Library/Audio/Plug-Ins/VST3`.
+
+```bash
+cd ios/VST3
+./build.sh && cmake -S . -B build/cmake -G Xcode && cmake --build build/cmake --config Release --target Op1LfoHero
+build/cmake/bin/Release/validator "build/cmake/VST3/Release/op1 lfo hero.vst3"     # expect: 47 tests passed
+clang++ -std=c++17 harness.cpp build/libolfh.a -L/usr/lib/swift -Wl,-rpath,/usr/lib/swift -o build/harness && build/harness
+./package.sh        # signed image; set NOTARY_PROFILE, or source ../fastlane/.env in a subshell, to notarize
+```
+
+Testing it in Live: **restart Live after every rebuild**; **clear any automation on the track first** (a stepped
+"Device On" lane once looked like a bug); **turn the device's output "Track" switch off** in Live's MIDI ports (Live
+and the plug-in would both write to it); the OP-1 can be read with `tools/midi/anymidi` only when sending to IAC (it
+transmits nothing back; its own MIDI monitor screen is the proof of delivery). Live lists a plug-in's parameters for
+automation only after "Configure" (touch a control in the panel); with 96 parameters its own strip starts empty and a
+VST3 cannot draw there. `tools/midi/miditimes` and `futuresend` (built by `tools/midi/build.sh`) measure the timing
+and timestamps.
 
 ## Python desktop app (`src/`)
 
