@@ -15,6 +15,37 @@ import os
 // main thread or on this object's own serial queue, where a 1 s timer looks for the ports again (a host may give a
 // plug-in no run loop, so CoreMIDI's change notification cannot be relied on).
 
+/// The process's CoreMIDI client, made on a thread of its own that does nothing but run its run loop.
+///
+/// CoreMIDI keeps a process's list of ports current through the run loop of the thread that made the process's
+/// first client: a port that appears later is listed only once that run loop has run. Logic's extension process
+/// keeps its main thread in AppKit's event loop, where that never happens, so a client made there (or on a queue)
+/// never saw a device plugged in after the plug-in loaded: "no tp-7 port found" until the cable was replugged
+/// *and* Logic restarted. Measured with a host whose main thread never runs its run loop: a client made on the
+/// main thread, on a queue, with a notify proc or with a block all missed a new port; one made on its own run-loop
+/// thread saw it, but only if it was the process's first client (notes/RESEARCH.md, "the plug-in's port list").
+/// So every CoreMIDI call in this file goes through `shared` first. In a host that made its own client first (Live)
+/// the host's run loop keeps the list current, as it must for the host's own menus.
+nonisolated enum LfoMidiClient {
+    static let shared: MIDIClientRef = {
+        let made = UnsafeMutablePointer<MIDIClientRef>.allocate(capacity: 1)   // never freed: one per process
+        made.pointee = 0
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            MIDIClientCreate("op1 lfo hero" as CFString, nil, nil, made)
+            ready.signal()
+            // A port of its own keeps `run` waiting rather than returning at once when nothing else is scheduled.
+            RunLoop.current.add(Port(), forMode: .default)
+            while true { _ = RunLoop.current.run(mode: .default, before: .distantFuture) }
+        }
+        thread.name = "op1 lfo hero midi"
+        thread.qualityOfService = .utility
+        thread.start()
+        ready.wait()
+        return made.pointee
+    }()
+}
+
 /// What the render thread uses to send: plain pointers, shared with the `LfoMidiOut` that owns them.
 struct LfoMidiSender {
     /// Per device: the destination to send to (0 = none found). Written by the scan, read by the render thread
@@ -112,7 +143,6 @@ final class LfoMidiOut {
     let sender: LfoMidiSender
     /// Called on this object's queue whenever the set of devices with a port changes: bit d = device d.
     private let onFound: (UInt32) -> Void
-    private var client: MIDIClientRef = 0
     private let queue = DispatchQueue(label: "op1 lfo hero midi out")
     private var timer: DispatchSourceTimer?
     private let lock = NSLock()
@@ -125,10 +155,8 @@ final class LfoMidiOut {
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         var port: MIDIPortRef = 0
-        if Self.sendsDirectly {
-            MIDIClientCreate("op1 lfo hero" as CFString, nil, nil, &client)
-            MIDIOutputPortCreate(client, "out" as CFString, &port)
-        }
+        let client = LfoMidiClient.shared   // first, before any other CoreMIDI call: see `LfoMidiClient`
+        if Self.sendsDirectly { MIDIOutputPortCreate(client, "out" as CFString, &port) }
         let dest = UnsafeMutablePointer<MIDIEndpointRef>.allocate(capacity: LfoParamAddress.deviceCount)
         dest.initialize(repeating: 0, count: LfoParamAddress.deviceCount)
         let stats = UnsafeMutablePointer<UInt64>.allocate(capacity: LfoMidiSender.statCount)
@@ -144,7 +172,6 @@ final class LfoMidiOut {
         // deadlock. A tick holds its own reference, so none is in flight here.
         timer?.cancel()
         if sender.port != 0 { MIDIPortDispose(sender.port) }
-        if client != 0 { MIDIClientDispose(client) }
         sender.dest.deallocate()
         sender.stats.deallocate()
         sender.packets.deallocate()
@@ -269,6 +296,7 @@ final class LfoMidiOut {
     }
 
     private static func destinations() -> [(ref: MIDIEndpointRef, name: String)] {
+        _ = LfoMidiClient.shared   // the panel's menu can ask before any instance exists
         var out: [(ref: MIDIEndpointRef, name: String)] = []
         for i in 0..<MIDIGetNumberOfDestinations() {
             let e = MIDIGetDestination(i)

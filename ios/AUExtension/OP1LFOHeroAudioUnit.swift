@@ -48,6 +48,8 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
     /// The plug-in's own MIDI out (shared with the VST3): finds each device's port, tells the engine which devices
     /// are connected (for "auto"), sends to the port on the Mac, and tells the app a plug-in is sending.
     private var midiOut: LfoMidiOut!
+    /// The render count the panel last saw change, and when (`hostRunsPlugin`).
+    private var stall = (renders: 0, since: Date())
 
     public override init(componentDescription: AudioComponentDescription,
                          options: AudioComponentInstantiationOptions = []) throws {
@@ -167,8 +169,9 @@ public final class OP1LFOHeroAudioUnit: AUAudioUnit {
             host.hasMidiOut = host.midiOut != nil
 
             // Out: passed-through MIDI and the LFOs, already merged in time order. On the Mac straight to the device's
-            // port, each message at its own moment (so it needs no External Instrument, and follows "auto"); on the
-            // iPad through the host.
+            // port, each message at its own moment (so the External Instrument's destination stays none, and it follows
+            // "auto"); on the iPad through the host. The strip still needs an instrument: with the slot empty, Logic
+            // stops calling this block at all (measured 2026-12-04).
             let stamp = timestamp.pointee
             let hostTime = sender.hostTime(stamp.mHostTime, valid: stamp.mFlags.contains(.hostTimeValid),
                                            now: mach_absolute_time())
@@ -357,6 +360,15 @@ extension OP1LFOHeroAudioUnit: LfoPanelSource {
         }
         // Through the host: no MIDI out usually means the plug-in is not on an External Instrument's strip.
         return host.renders > 0 && !host.hasMidiOut ? "no midi out" : nil
+    }
+
+    /// Logic calls the render block a few hundred times a second, playing or not, while the plug-in is on a strip
+    /// with an instrument; with the instrument slot empty it stops calling it at all (measured 2026-12-04). So no
+    /// render for 3 s means the host is not running the plug-in. Read by the panel only (main thread).
+    var hostRunsPlugin: Bool {
+        let now = Date()
+        if host.renders != stall.renders { stall = (host.renders, now) }
+        return now.timeIntervalSince(stall.since) < 3
     }
 
     /// As the host's own preset menu does, so the host shows the preset's name too.

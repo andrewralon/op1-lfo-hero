@@ -36,6 +36,11 @@ protocol LfoPanelSource: AnyObject {
     var midiProblem: String? { get }
     /// Applies factory preset `index` (`LfoFactoryPresets`).
     func applyPreset(_ index: Int)
+    /// False when the host has stopped running the plug-in (Logic, with no instrument on the strip): nothing is
+    /// sent, whatever the panel says.
+    var hostRunsPlugin: Bool { get }
+    /// The steps the panel's "?" shows: how to set the plug-in up in its host.
+    var setupGuide: LfoSetupGuide { get }
 }
 
 extension LfoPanelSource {
@@ -46,10 +51,15 @@ extension LfoPanelSource {
         }
     }
 
+    var hostRunsPlugin: Bool { true }
+    var setupGuide: LfoSetupGuide { .logic }
+
     /// The footer's status: why nothing is moving (if it is not), and anything wrong with the MIDI out.
     var panelStatus: LfoPanelStatus {
         var alert: String?
-        if !snapshot().running {
+        if !hostRunsPlugin {
+            alert = "not running: see ?"
+        } else if !snapshot().running {
             alert = hostHasTransport ? "stopped" : "no transport: set when stopped to free-run"
         }
         return LfoPanelStatus(alert: alert, detail: midiProblem ?? "")
@@ -62,6 +72,32 @@ struct LfoPanelMenu: Equatable {
     var selection: Int
     /// The field's width in characters. A longer option is cut in the field and whole in the menu.
     var width: Int
+}
+
+/// How to set the plug-in up in a host: the panel's "?" overlay, and (Logic) the Mac app's setup window.
+/// Markdown: the bold is what to look for on screen. No full stops: each step is a short instruction.
+struct LfoSetupGuide {
+    let host: String
+    let steps: [String]
+    /// Under the steps: the one thing people miss.
+    let note: String
+
+    // Checked against Logic Pro 13 on 2026-11-27: Apple's guide ("Use MIDI plug-ins", "External Instrument") for the
+    // slot names and menu paths, and a real session for the rest (the restart, the Stereo submenu, Controls in the View
+    // menu). The traps: an external MIDI track has no MIDI FX slot, and the white box at the top of a strip is the
+    // patch Setting menu, not the instrument slot. The instrument is needed even though it sends nothing: with the
+    // slot empty, Logic does not run the plug-in at all (measured 2026-12-04).
+    static let logic = LfoSetupGuide(host: "logic pro", steps: [
+        "connect your device via **usb-c**: op-1 field, tx-6 or tp-7",
+        "first time: **quit and reopen logic pro** to load the plug-in",
+        "create a **software instrument** track",
+        "show its channel strip: press **i** for the inspector or **x** for the mixer",
+        "click the **instrument** slot and choose **utility → external instrument → stereo**",
+        "in the external instrument window, set **midi destination** to **none**: the plug-in sends to your device itself (set **audio input** to hear the device in logic)",
+        "on the channel strip, click the **midi fx** slot and choose **audio units → andrew\u{00A0}ralon → op1\u{00A0}lfo\u{00A0}hero**",   // names never split
+        "the plug-in finds your device: **device** and **midi port** read **auto (op1)** (or tx6, tp7)",
+        "edit lfos in the plug-in and press **play** to send to your device",
+    ], note: "the **external instrument** must stay on the track even though it sends nothing: without an instrument, logic does not run the plug-in, and the footer says **not running**")
 }
 
 struct LfoPanelStatus: Equatable {
@@ -82,6 +118,8 @@ final class LfoPanelModel: ObservableObject {
     weak var source: LfoPanelSource? { didSet { refresh() } }
     @Published private(set) var values: [Float]
     @Published var selected = 0
+    /// The setup steps over the panel ("?").
+    @Published var showSetup = false
     /// The MIDI ports, read from the source at most once a second, and the chosen one.
     @Published private(set) var ports: [String] = []
     @Published private(set) var portChoice = ""
@@ -393,6 +431,7 @@ struct LfoPanelView: View {
             .padding(m.pad)
             .frame(width: geo.size.width, height: geo.size.height)
             .background(C.bg)
+            .overlay { if model.showSetup { SetupOverlay(model: model) } }
             .foregroundStyle(C.text)
             .environment(\.panelMetrics, m)
         }
@@ -432,7 +471,67 @@ private struct PanelHeader: View {
             LfoClockGroup(model: model)
             Spacer(minLength: m.gap)
             if readout { LiveBpm(model: model) }
+            SetupButton(model: model)
         }
+    }
+}
+
+/// "?": the setup steps. Yellow while the host is not running the plug-in, which those steps explain.
+private struct SetupButton: View {
+    @ObservedObject var model: LfoPanelModel
+    @Environment(\.panelMetrics) private var m
+
+    var body: some View {
+        Ticked(ticker: model.ticker) {
+            let alarm = model.source?.hostRunsPlugin == false
+            Button { model.showSetup.toggle() } label: {
+                Text("?")
+                    .font(.system(size: m.font, weight: .bold, design: .monospaced))
+                    .foregroundStyle(alarm ? C.bg : C.text)
+                    .frame(width: m.fieldH, height: m.fieldH)
+                    .background(alarm ? C.yellow : C.bg3)
+                    .clipShape(RoundedRectangle(cornerRadius: m.corner))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ImmediateButtonStyle())
+            .help("how to set up the plug-in")
+            .accessibilityLabel("setup help")
+        }
+    }
+}
+
+/// The setup steps over the whole panel; a click anywhere closes it (nothing in it is interactive).
+private struct SetupOverlay: View {
+    @ObservedObject var model: LfoPanelModel
+    @Environment(\.panelMetrics) private var m
+
+    var body: some View {
+        let guide = model.source?.setupGuide ?? .logic
+        VStack(alignment: .leading, spacing: m.gap * 0.9) {
+            HStack {
+                Text("in \(guide.host):").font(.system(size: m.title, weight: .semibold))
+                Spacer()
+                Text("click anywhere to close").font(.system(size: m.small)).foregroundStyle(labelColor)
+            }
+            ForEach(Array(guide.steps.enumerated()), id: \.offset) { i, step in
+                // The number hangs in its own column so wrapped lines line up with the text.
+                HStack(alignment: .firstTextBaseline, spacing: m.gap * 0.6) {
+                    Text("\(i + 1).").monospacedDigit().foregroundStyle(labelColor)
+                        .frame(width: m.font * 1.4, alignment: .trailing)
+                    Text(LocalizedStringKey(step)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text(LocalizedStringKey(guide.note))
+                .foregroundStyle(C.yellow)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, m.gap * 0.5)
+        }
+        .font(.system(size: m.font * 0.92))
+        .padding(m.pad * 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(C.bg.opacity(0.97))
+        .contentShape(Rectangle())
+        .onTapGesture { model.showSetup = false }
     }
 }
 
