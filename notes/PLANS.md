@@ -38,7 +38,7 @@ purchase: one listing, one purchase), and **iOS and Mac always carry the same ve
 | **iOS / iPadOS build** | the app (shipped, 1.1.1 is live) | the iOS plug-in, embedded in the app: built, **untested on the iPad** (B) |
 | **macOS build** | the Mac app becomes **the full app** (A): today it is only the Logic setup page | the Mac plug-in, embedded in the Mac app: ✅ **done**, passed in Logic 2026-12-01 |
 
-**Next step:** B1 🙋 (the Logic Pro for iPad trial). Track A done (A7 hands-on 2026-12-02).
+**Next step:** B1 🙋 (the Logic Pro for iPad trial). The Ableton Live plug-in is **not** part of 1.2.0 (V7). Track A done (A7 hands-on 2026-12-02).
 
 | track | what | status |
 |---|---|---|
@@ -1049,11 +1049,25 @@ hundred lines of C++ plus a few hundred of Swift glue.
       last unproven part of V0's pass criterion. The image is 1.0 MB: `build/dist/op1-lfo-hero-1.2.0-vst3.dmg`
       (not committed; rebuilt by the script). It holds the signed bundle, a shortcut to the system VST3 folder and
       a read-me. A side note: sourcing the `.env` printed `unmatched "` at line 21 (harmless here).
-      **The probe is gone from the branch** (`tools/vst3-probe/`, the JUCE experiment). Its installed copy
-      (`op1 lfo hero VST3 probe.vst3` in the user's plug-in folder) stays until the user removes tracks 1 and 2,
-      which reference it, from the Live set.
-- [ ] V7 🙋 **Decide how it is released:** free or paid, where it is sold (merchant-of-record
-      options were researched in this thread), the name, and support.
+      **The probe is gone from the branch** (`tools/vst3-probe/`, the JUCE experiment), and its installed copy
+      went to the Trash on 2026-12-04.
+- [~] V7 🙋 **Decide how it is released.** Decided 2026-12-04: **not in 1.2.0**; **paid**, sold outside the App
+      Store. It cannot come with the App Store purchase: guideline 2.4.5(ii) says a Mac App Store app "cannot
+      install code or resources in shared locations", and `~/Library/Audio/Plug-Ins/VST3` is one (2.4.5(iv) and
+      2.5.2 agree; the sandbox could not write there anyway). Shipping a VST3 inside the app for the user to copy
+      out risks rejecting the whole 1.2.0 submission. The plan, when it is picked up:
+      - [ ] L1 🙋 Pick the store, a merchant of record so VAT and sales tax are handled: **Lemon Squeezy** or
+            **Paddle** (software stores, license keys built in), **Gumroad** (simplest), or a plug-in store
+            such as Plugin Boutique (bigger cut, their audience). Pick the price, and whether App Store buyers
+            get it free (a discount code, or L3's "the app is installed" check).
+      - [ ] L2 🤖 **Offline license key**: the store issues a key (or a key signed with our private key); the
+            plug-in checks it with an embedded public key, no server, no network. A "license" field behind the
+            panel's "?". About a day.
+      - [ ] L3 🙋/🤖 What an unlicensed copy does: a trial (full for N days), or LFOs that stop after some
+            minutes. Optionally unlocked when the App Store app (with its receipt) is on the Mac.
+      - [ ] L4 🤖 Release: `package.sh` (already notarized), the store's download, `docs/live.html` linked from
+            the home page, buyers emailed each update by the store.
+      - [ ] L5 🙋 Test in Live: buy, download, enter the key, the trial's end.
 
 Rough effort: V0 1-2 days, V1 1, V2 3-4, V3 2, V4 3, V5 2 (your time), V6 3: **about three
 weeks of focused work**, most of it before anything is visible. Only V0 is worth committing to
