@@ -31,7 +31,9 @@
   <ul>
     <li><strong>turn the device's output <code>track</code> switch off</strong> in <code>settings → link, tempo &amp; midi</code>. the plug-in opens the device's midi port itself. if live writes to it too, the device hears both.</li>
     <li>click the <strong>wrench</strong> on the device's title bar to open the panel. it is the same panel as the logic pro plug-in.</li>
-    <li>pick your <code>device</code> at the top left. the plug-in finds its midi port by name. unplug and replug it and the plug-in finds it again within a second.</li>
+    <li>the <code>device</code> menu at the top left starts on <code>auto</code>: the plug-in drives whichever op-1 field, tx-6 or tp-7 is connected and shows it, as in <code>auto (op1)</code>. pick a device instead to fix it. the plug-in finds the midi port by name; unplug and replug the device and it is found again within a second.</li>
+    <li>each device keeps its own eight lfos. switch device (or swap the device under <code>auto</code>) and its own set comes back; all of them are saved with the live set. a new tx-6 or tp-7 set starts with every lfo off.</li>
+    <li>track buttons a parameter cannot use are dimmed. the tp-7's pitch bend, for example, runs on <code>m</code> only.</li>
     <li>press play. the lfos follow live's tempo and time signature. <code>lfo clock</code> chooses how: follow the project, a fixed tempo, or a multiple of it.</li>
   </ul>
 
@@ -50,7 +52,7 @@
   <h2>good to know</h2>
   <ul>
     <li><strong>tested</strong> with an op-1 field over usb-c in live 12. the tx-6 and tp-7 use the same engine and midi tables as the app, but have not been tried in live yet.</li>
-    <li>the device never reports its state back, so the plug-in cannot read it. use <code>on stop</code> to choose whether the lfos hold their last value or return to rest.</li>
+    <li>the device never reports its state back, so the plug-in cannot read it. use <code>on stop</code> to choose whether the lfos return to rest (<code>reset</code>, the default) or hold their last value.</li>
     <li>a device switched off in live (the device on/off button) stops the lfos and sends nothing.</li>
     <li>the app, when it runs on the same mac and is connected to the same device, warns that a plug-in is sending to it, so you do not run two lfos at once.</li>
   </ul>
@@ -58,7 +60,7 @@
   <h2>if something is off</h2>
   <ul>
     <li><strong>not in the list:</strong> rescan in <code>settings → plug-ins</code>. check <code>use vst3 plug-in system folders</code> is on.</li>
-    <li><strong>footer says <code>no op-1 port found</code>:</strong> the device's midi port is not visible to the mac. check the cable, and that the device is on.</li>
+    <li><strong>footer says <code>no device found</code></strong> (with <code>auto</code>) <strong>or <code>no op-1 port found</code>:</strong> the device's midi port is not visible to the mac. check the cable, and that the device is on.</li>
     <li><strong>the device jumps or hears everything twice:</strong> the device's output <code>track</code> switch is on in live's midi settings. turn it off.</li>
     <li><strong>nothing moves:</strong> the footer says <code>stopped</code> until live plays. press play, or set <code>when stopped</code> to free-run.</li>
   </ul>
