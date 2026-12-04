@@ -699,11 +699,14 @@ private struct LiveWaveform: View {
                 var starts: [(text: Text, y: CGFloat)] = []
                 for curve in curves {
                     let members = curve.slots.sorted()
-                    let width = members.contains(selected) ? m.waveStrokeSelected : m.waveStroke
+                    // The selected LFO is thicker: on a shared line, only its own colour's segments.
+                    let mine = members.firstIndex(of: selected)
+                    let width = mine != nil && members.count == 1 ? m.waveStrokeSelected : m.waveStroke
                     // One-shots are dashed: they run once when triggered, not continuously.
                     let dash: [CGFloat] = slots[members[0]].loop ? [] : [width * 3, width * 2]
                     strokeStriped(&ctx, points: curve.pts, colors: members.map { trackColor(slots[$0].track) },
-                                  style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: dash))
+                                  style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: dash),
+                                  emphasis: mine.map { ($0, m.waveStrokeSelected) })
                     // Stopped: number each line at its start, every LFO on it (running, the numbers go by the dots).
                     if !snap.running, let first = curve.pts.first {
                         let text = members.dropFirst().reduce(label(members[0], slots[members[0]])) {
