@@ -624,17 +624,22 @@ private struct LiveWaveform: View {
     @ObservedObject var model: LfoPanelModel
     @Environment(\.panelMetrics) private var m
 
-    /// A curve's number on a patch of background, so the line it sits on does not hide it.
-    /// `p` is its bottom-left corner; with no room above, it drops `clearance` below instead.
-    private func tag(_ ctx: inout GraphicsContext, _ text: Text, at point: CGPoint, clearance: CGFloat) {
-        let t = ctx.resolve(text)
-        let sz = t.measure(in: CGSize(width: 1_000, height: 1_000))
-        var p = point
-        if p.y - sz.height < 0 { p.y += clearance + sz.height }
-        let box = CGRect(x: p.x, y: p.y - sz.height, width: sz.width, height: sz.height)
-            .insetBy(dx: -m.innerPad * 0.6, dy: 0)
-        ctx.fill(Path(roundedRect: box, cornerRadius: m.corner), with: .color(C.bg2.opacity(0.85)))
-        ctx.draw(t, in: CGRect(origin: CGPoint(x: p.x, y: p.y - sz.height), size: sz))
+    /// Numbers on patches of background, so the lines they sit on do not hide them: each centred on its `y`, in a
+    /// column starting at `x`, pushed apart so no number covers another and kept inside the canvas.
+    private func column(_ ctx: inout GraphicsContext, _ tags: [(text: Text, y: CGFloat)], x: CGFloat, size: CGSize) {
+        let resolved = tags.map { (y: $0.y, text: ctx.resolve($0.text)) }.sorted { $0.y < $1.y }
+        guard let lineH = resolved.first?.text.measure(in: size).height else { return }
+        var ys = resolved.map { max($0.y, lineH / 2) }
+        for k in ys.indices.dropFirst() { ys[k] = max(ys[k], ys[k - 1] + lineH) }
+        let overflow = (ys.last ?? 0) + lineH / 2 - size.height
+        if overflow > 0 { ys = ys.map { $0 - overflow } }
+        for (k, t) in resolved.enumerated() {
+            let sz = t.text.measure(in: size)
+            let origin = CGPoint(x: x, y: ys[k] - sz.height / 2)
+            let box = CGRect(origin: origin, size: sz).insetBy(dx: -m.innerPad * 0.6, dy: 0)
+            ctx.fill(Path(roundedRect: box, cornerRadius: m.corner), with: .color(C.bg2.opacity(0.85)))
+            ctx.draw(t.text, in: CGRect(origin: origin, size: sz))
+        }
     }
 
     private func label(_ i: Int, _ s: LfoSlotSummary) -> Text {
@@ -674,24 +679,40 @@ private struct LiveWaveform: View {
                 let start = snap.running ? (snap.lfoBeat / window).rounded(.down) * window : 0
                 // The selected slot last, so it is on top.
                 let order = (0..<slots.count).filter { $0 != selected } + [selected]
+                var curves: [(slots: [Int], pts: [CGPoint])] = []
                 for i in order where slots[i].on {
                     let s = slots[i]
                     let pts = lfoCurvePoints(
                         wave: s.wave, cycleBeats: s.cycleBeats(lfoBpm: snap.lfoBpm), inverted: s.inverted,
                         size: size, startBeat: start, windowBeats: window,
                         map: { v in Double(y((Double(s.center) + v * Double(s.depth)) / 99)) / Double(size.height) })
-                    var path = Path()
-                    path.addLines(pts)
-                    let width = i == selected ? m.waveStrokeSelected : m.waveStroke
-                    // One-shots are dashed: they run once when triggered, not continuously.
-                    let dash: [CGFloat] = s.loop ? [] : [width * 3, width * 2]
-                    ctx.stroke(path, with: .color(trackColor(s.track)),
-                               style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: dash))
-                    // Stopped: number each curve at its start (running, the numbers go by the dots).
-                    if !snap.running, let first = pts.first {
-                        tag(&ctx, label(i, s), at: CGPoint(x: m.innerPad, y: first.y - m.innerPad), clearance: m.innerPad * 2)
+                    // LFOs on the very same curve share one line, striped in their colours as in the app, so none is
+                    // hidden under another. Loop and one-shot are kept apart: one is dashed, the other not.
+                    if let k = curves.firstIndex(where: { $0.pts == pts && slots[$0.slots[0]].loop == s.loop }) {
+                        curves[k].slots.append(i)
+                    } else {
+                        curves.append(([i], pts))
                     }
                 }
+                // A line with the selected slot on it last, so it is on top.
+                curves.sort { !$0.slots.contains(selected) && $1.slots.contains(selected) }
+                var starts: [(text: Text, y: CGFloat)] = []
+                for curve in curves {
+                    let members = curve.slots.sorted()
+                    let width = members.contains(selected) ? m.waveStrokeSelected : m.waveStroke
+                    // One-shots are dashed: they run once when triggered, not continuously.
+                    let dash: [CGFloat] = slots[members[0]].loop ? [] : [width * 3, width * 2]
+                    strokeStriped(&ctx, points: curve.pts, colors: members.map { trackColor(slots[$0].track) },
+                                  style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: dash))
+                    // Stopped: number each line at its start, every LFO on it (running, the numbers go by the dots).
+                    if !snap.running, let first = curve.pts.first {
+                        let text = members.dropFirst().reduce(label(members[0], slots[members[0]])) {
+                            $0 + Text(" ") + label($1, slots[$1])
+                        }
+                        starts.append((text, first.y))
+                    }
+                }
+                column(&ctx, starts, x: m.innerPad * 1.5, size: size)
 
                 guard snap.running else { return }
                 let x = size.width * CGFloat((snap.lfoBeat - start) / window)
@@ -708,20 +729,7 @@ private struct LiveWaveform: View {
                 }
                 // Several LFOs often share a track (and so a colour): number them beside their dots,
                 // in a column pushed apart so no number covers another.
-                let resolved = tags.map { (y: $0.y, text: ctx.resolve(label($0.i, slots[$0.i]))) }
-                    .sorted { $0.y < $1.y }
-                guard let lineH = resolved.first?.text.measure(in: size).height else { return }
-                var ys = resolved.map { $0.y }
-                for k in ys.indices.dropFirst() { ys[k] = max(ys[k], ys[k - 1] + lineH) }
-                let overflow = (ys.last ?? 0) + lineH / 2 - size.height
-                if overflow > 0 { ys = ys.map { $0 - overflow } }
-                for (k, t) in resolved.enumerated() {
-                    let sz = t.text.measure(in: size)
-                    let origin = CGPoint(x: x + r * 1.8, y: ys[k] - sz.height / 2)
-                    let box = CGRect(origin: origin, size: sz).insetBy(dx: -m.innerPad * 0.6, dy: 0)
-                    ctx.fill(Path(roundedRect: box, cornerRadius: m.corner), with: .color(C.bg2.opacity(0.85)))
-                    ctx.draw(t.text, in: CGRect(origin: origin, size: sz))
-                }
+                column(&ctx, tags.map { (label($0.i, slots[$0.i]), $0.y) }, x: x + r * 1.8, size: size)
             }
         }
         .background(C.bg2)
