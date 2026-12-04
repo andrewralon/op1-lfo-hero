@@ -63,6 +63,8 @@ void* olfh_panel_create(void* ctx, OlfhGetEngine engine, OlfhGetValue get, OlfhS
 void olfh_panel_attach(void* panel, void* parentNSView);
 void olfh_panel_detach(void* panel);
 void olfh_panel_destroy(void* panel);
+/// Shows the setup steps over the panel, as its "?" does (for panel_smoke's SETUP).
+void olfh_panel_show_setup(void* panel);
 
 #ifdef __cplusplus
 }

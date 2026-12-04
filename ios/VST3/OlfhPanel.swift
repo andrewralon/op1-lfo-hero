@@ -85,6 +85,22 @@ private final class VstPanelSource: LfoPanelSource {
 
     /// Through the factory program list: one edit, which Live shows and can undo in one step.
     func applyPreset(_ index: Int) { preset(ctx, Int32(index)) }
+
+    var setupGuide: LfoSetupGuide { .live }
+}
+
+extension LfoSetupGuide {
+    /// Live's steps, for the panel's "?" (the same as docs/live.html, shorter). `hostRunsPlugin` keeps its default:
+    /// Live runs a MIDI effect on a MIDI track with or without an instrument after it.
+    static let live = LfoSetupGuide(host: "ableton live", steps: [
+        "connect your device via **usb-c**: op-1 field, tx-6 or tp-7",
+        "first time: in **settings → plug-ins**, turn on **use vst3 plug-in system folders**, then **rescan**",
+        "drag **op1 lfo hero** from the plug-ins browser onto a **midi track**",
+        "in **settings → link, tempo & midi**, turn the device's output **track** switch **off**: the plug-in sends to your device itself",
+        "click the **wrench** on the device's title bar to open this panel",
+        "the plug-in finds your device: **device** and **midi port** read **auto (op1)** (or tx6, tp7)",
+        "edit lfos in the plug-in and press **play** to send to your device",
+    ], note: "if the device jumps or hears everything twice, its output **track** switch is still on in live's midi settings")
 }
 
 @MainActor
@@ -138,6 +154,11 @@ public func olfh_panel_attach(_ panel: UnsafeMutableRawPointer, _ parent: Unsafe
         let host = Unmanaged<OlfhPanelHost>.fromOpaque(panel).takeUnretainedValue()
         host.attach(to: Unmanaged<NSView>.fromOpaque(parent).takeUnretainedValue())
     }
+}
+
+@_cdecl("olfh_panel_show_setup")
+public func olfh_panel_show_setup(_ panel: UnsafeMutableRawPointer) {
+    MainActor.assumeIsolated { Unmanaged<OlfhPanelHost>.fromOpaque(panel).takeUnretainedValue().model.showSetup = true }
 }
 
 @_cdecl("olfh_panel_detach")

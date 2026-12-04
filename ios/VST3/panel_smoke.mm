@@ -4,7 +4,7 @@
 //   clang++ -std=c++17 -ObjC++ panel_smoke.mm build/libolfh.a -framework AppKit -framework SwiftUI \
 //       -L/usr/lib/swift -Wl,-rpath,/usr/lib/swift -o build/panel_smoke && build/panel_smoke out.png
 // Environment: DEVICE (0 op1, 1 tx6, 2 tp7, 3 auto), FOUND (a mask of the devices to pretend are connected,
-// instead of the real scan), PORT (a chosen port), PRESET (an index to apply), STOPPED.
+// instead of the real scan), PORT (a chosen port), PRESET (an index to apply), STOPPED, SETUP (the "?" steps).
 #import <AppKit/AppKit.h>
 #include "olfh.h"
 #include <cstdio>
@@ -40,6 +40,7 @@ int main(int argc, char** argv)
         [win setReleasedWhenClosed:NO];
         void* panel = olfh_panel_create(nullptr, getEngine, getV, setV, changed, preset);
         olfh_panel_attach(panel, (__bridge void*) win.contentView);
+        if (getenv("SETUP")) olfh_panel_show_setup(panel);
         [win orderFront:nil];
 
         // Run the engine as a host would (120 bpm, playing) while the run loop draws. Nothing is sent.
