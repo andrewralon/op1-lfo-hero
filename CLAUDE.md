@@ -49,8 +49,9 @@ Build/run: open `ios/op1-lfo-hero.xcodeproj` in Xcode, select a simulator or dev
 op1 lfo hero also runs as an **AUv3 MIDI effect** (`aumi`): the host's transport and tempo drive
 the LFOs. **On the Mac the plug-in sends to the device's MIDI port itself** (`LfoMidiOut`, shared with the
 Ableton Live VST3): it finds the OP-1 / TX-6 / TP-7 by name, follows whichever is plugged in ("auto"), and needs no
-External Instrument routing, which no plug-in can change. The iPad plug-in still sends through its host (an
-extension sending CoreMIDI there is untested). The history, decisions and test results are in
+External Instrument routing, which no plug-in can change. **The iPad plug-in does the same** (measured in Logic Pro
+for iPad, 2026-12-04: an iOS extension may send CoreMIDI to a USB device); Logic's MIDI-out light stays dark, because
+nothing goes through Logic. The history, decisions and test results are in
 `notes/PLANS.md` ("op1 lfo hero as an Audio Unit").
 
 | Target | Bundle ID | What it is |

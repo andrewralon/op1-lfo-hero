@@ -1510,7 +1510,9 @@ it comes back.
 - Not yet proven end to end: that the **OP-1** (in MIDI sync mode) follows clock sent this way.
   It follows the app's clock over the same USB port, so it very likely does. That is the first
   test to run if this comes back: point the experiment below at "OP-1" and watch its metronome.
-- Not tested at all on the iPad plug-in. iOS may refuse MIDI from an extension.
+- **The iPad plug-in can send directly too** (2026-12-04, Logic Pro for iPad, iPad Pro, OP-1 Field over USB-C): its
+  own CoreMIDI client and output port, `MIDISend` to the OP-1, External Instrument destination none. The OP-1 followed
+  the LFOs; Logic's MIDI-out light stayed dark (nothing passes through Logic). So `LfoMidiOut.sendsDirectly` is true on iOS.
 
 ### How to build it, if it comes back
 

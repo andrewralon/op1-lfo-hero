@@ -26,7 +26,7 @@ protocol LfoPanelSource: AnyObject {
     /// False when the host gives no transport (it never "plays": only free-run moves the LFOs).
     var hostHasTransport: Bool { get }
     /// Whether the plug-in sends to the device's MIDI port itself (then the footer has a port menu), or its host
-    /// routes the MIDI (the iPad plug-in).
+    /// routes the MIDI (neither plug-in today: see `LfoMidiOut.sendsDirectly`).
     var sendsMidiDirectly: Bool { get }
     /// The MIDI port chosen in the panel: "" = each device's own port, found by its name ("auto").
     var midiPortChoice: String { get set }
@@ -97,19 +97,18 @@ struct LfoSetupGuide {
 }
 
 extension LfoSetupGuide {
-    // Logic Pro for iPad, from Apple's guide ("Add, replace, reorder and remove plug-ins", "External Instrument"),
-    // 2026-12-04; not yet checked on the iPad itself (B2 in notes/PLANS.md). The iPad plug-in sends through its host
-    // (`LfoMidiOut.sendsDirectly` is false on iOS), so here the External Instrument is what reaches the device: its MIDI
-    // destination is the device, not none as on the Mac.
+    // Logic Pro for iPad, from Apple's guide ("Add, replace, reorder and remove plug-ins", "Intro to the Plug-ins
+    // area", "External Instrument") and checked on the iPad, 2026-12-04. As on the Mac, the plug-in sends to the
+    // device itself, so the External Instrument's MIDI destination is none; the taps differ.
     static let logicIPad = LfoSetupGuide(host: "logic pro for ipad", steps: [
         "connect your device via **usb-c**: op-1 field, tx-6 or tp-7",
         "add a **midi** track (a software instrument track), then tap the **plug-ins** button in the middle of the bar at the bottom",
         "touch and hold the instrument's name, tap **replace**, then choose **utility → external instrument** (no instrument yet: tap **add instrument**)",
-        "tap **external instrument** to open it, and set **midi destination** to your device (**op-1**, **tx-6** or **tp-7**)",
+        "tap **external instrument** to open it, and set **midi destination** to **none**: the plug-in sends to your device itself",
         "tap **add midi fx** and choose **op1\u{00A0}lfo\u{00A0}hero** under **audio units**",   // the name never splits
-        "tap **op1\u{00A0}lfo\u{00A0}hero** to open it; pick your device in its **device** menu (or leave it on **auto**)",
+        "tap **op1\u{00A0}lfo\u{00A0}hero** to open it: **device** and **midi port** read **auto (op1)** (or tx6, tp7)",
         "press **play** to send to your device (or set **when stopped** to **free-run**)",
-    ], note: "the **external instrument** carries the plug-in's midi to your device: set its **midi destination** to the device, and keep it on the track")
+    ], note: "the **external instrument** must stay on the track even though it sends nothing: without an instrument, logic does not run the plug-in")
 }
 
 struct LfoPanelStatus: Equatable {

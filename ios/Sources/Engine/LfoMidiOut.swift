@@ -132,13 +132,11 @@ struct LfoMidiSender {
 }
 
 final class LfoMidiOut {
-    /// Whether this platform sends to the port itself. On iOS it is untested whether an extension may (notes/
-    /// RESEARCH.md), so the iPad plug-in keeps sending through its host; it still uses the scan for "auto".
-    #if os(macOS)
+    /// Whether the plug-in sends to the device's port itself (else it hands its MIDI to the host). True on both
+    /// platforms: measured in Logic Pro for iPad on 2026-12-04, an iPad extension may send CoreMIDI to a USB device,
+    /// so the iPad plug-in works as the Mac's (External Instrument destination none, "auto" follows the device). The
+    /// through-host path is kept for a host or platform where direct sending turns out not to work.
     static let sendsDirectly = true
-    #else
-    static let sendsDirectly = false
-    #endif
 
     let sender: LfoMidiSender
     /// Called on this object's queue whenever the set of devices with a port changes: bit d = device d.
