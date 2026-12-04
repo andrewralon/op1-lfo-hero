@@ -32,6 +32,7 @@ Each file is self-contained — no package, no dependencies beyond CoreMIDI.
 | `fakedevice` | no | what does an **app** send? A virtual port named like a device (default "OP-1 loopback test", which the app takes for an OP-1); reports clock bpm, transport and CCs. No hardware needed |
 | `miditimes` | no | timing of a plug-in's sends against the host's playhead (the Ableton VST3 experiment, `notes/PLANS.md` E6-E7) |
 | `futuresend` | yes | does a device's driver honour a *future* timestamp on a send? (E8: the plug-ins rely on it) |
+| `ccflood` | yes | a steady stream of track 1 volume (CC 7) at N messages a second: reproduces the TP-7 freeze (`notes/TP7_MIDI_FREEZE.md`) |
 | `sweep` | yes | slowly sweeps pitch bend or one CC across chosen channels (`1`, `1,3`, `1-4`, `all`), announcing each, so you can hear which channel a device answers to; always recentres, even on Ctrl-C |
 
 \* `anymidi ... kick` sends a single `0xFB` partway through, to test whether transmission only

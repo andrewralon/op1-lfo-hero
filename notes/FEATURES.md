@@ -6,6 +6,7 @@
 > (deferred, shipped and superseded) are in [PLANS.md](PLANS.md).
 
 ## To fix
+- [ ] HIGH - tp-7 freezes (screen, audio, buttons; only a power cycle and a cable replug recover it) under a steady stream of volume CCs at 26-40 a second, e.g. a 1-beat volume LFO. the shipping app 1.1.1 does it too, so it is not the plug-ins; 10 a second held but sounds stepped. evidence, repro (`tools/midi/ccflood`) and options in `notes/TP7_MIDI_FREEZE.md`. report to teenage engineering; consider a per-device rate cap
 - [ ] HIGH - a full macos app, in 1.2.0 (decided 2026-12-01, was LOW under later): the mac app becomes the full app, next to the plug-in it already installs. tracked in notes/PLANS.md, "release 1.2.0: tracker" (A1-A7) and phase 8
 - [ ] LOW - the tempo limit is one global, `AppState.maxBpm` (440, the highest of te's own: op-1 field 440, tx-6 400, tp-7 shows 200 but is assumed to cope with 400, not tested), with `AppState.minBpm` (20) as the floor, and nothing else in the app hard-codes a bpm limit. make it a per-device capability in `DeviceCapabilities` (data-driven, like the rest of the profile) if a device ever needs a tighter one. found 2026-10-18: a tx-6 at 400 bpm over ble showed 300.0 because readings above the old 300 ceiling were ignored
 - [ ] MED - tp-7: confirm whether recording creates a new take or can overwrite the current one. observed as non-destructive (new track) in one test, but the guide's record menu section is images-only and could not be read. if there is an overwrite setting, the app must warn before arming record
