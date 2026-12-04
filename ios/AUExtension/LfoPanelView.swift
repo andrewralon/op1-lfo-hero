@@ -1426,6 +1426,9 @@ private struct ValueControl: View {
         // Physical up (away) raises the value, whatever natural scrolling says.
         if e.isDirectionInvertedFromDevice { d = -d }
         guard d != 0 else { return }
+        // Copies for the closures, declared before either uses them (Xcode 26's Swift rejects a later declaration of
+        // the same names in this scope: "closure captures 'model' before it is declared").
+        let model = self.model, a = self.a
         scroll.touch { model.set(a, value, .touch) }
         // A wheel notch is one step's travel, however fast the wheel turns.
         scroll.travel += e.hasPreciseScrollingDeltas ? d : (d > 0 ? spec.pointsPerStep : -spec.pointsPerStep)
@@ -1437,7 +1440,6 @@ private struct ValueControl: View {
             if editing { text = spec.text(v) }
             if v != value { model.set(a, v) }
         }
-        let model = self.model, a = self.a
         scroll.releaseLater { model.set(a, model.values[Int(a)].rounded(), .release) }
     }
     #endif
