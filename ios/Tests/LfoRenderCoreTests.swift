@@ -401,10 +401,15 @@ final class LfoRenderCoreTests: XCTestCase {
             XCTAssertEqual(LfoFactoryPresets.values(n)[LfoParamAddress.clockMode],
                            Float(LfoClockSettings.Choice.project.rawValue), LfoFactoryPresets.all[n].name)
         }
-        // The globals and the OP-1's own LFOs: a preset must not touch another device's set.
-        for a in 0..<Int(LfoParamAddress.blockBase(1)) {
-            XCTAssertEqual(first[UInt64(a)], LfoParamDefaults.value(UInt64(a)), "address \(a)")
+        // Every published global and OP-1 LFO value: preset 0 is the factory state, except that a preset picks the
+        // OP-1 by hand (the presets are the OP-1's) where a new instance starts on "auto".
+        let published = LfoParamDescriptors.all.map(\.address).filter { $0 < LfoParamAddress.blockBase(1) }
+        XCTAssertEqual(Set(first.keys), Set(published))
+        for a in published where a != LfoParamAddress.device {
+            XCTAssertEqual(first[a], LfoParamDefaults.value(a), "address \(a)")
         }
+        XCTAssertEqual(first[LfoParamAddress.device], 0)
+        XCTAssertEqual(LfoParamDefaults.value(LfoParamAddress.device), Float(LfoParamAddress.autoChoice))
         for n in LfoFactoryPresets.all.indices {
             XCTAssertTrue(LfoFactoryPresets.values(n).keys.allSatisfy { $0 < LfoParamAddress.blockBase(1) },
                           "\(LfoFactoryPresets.all[n].name) reaches into another device's LFOs")
@@ -747,54 +752,144 @@ final class LfoStateMigrationTests: XCTestCase {
 
 // MARK: - Device auto
 
-/// The rule behind the device menu's "auto", shared by the Logic and the Ableton plug-ins.
+/// The rule behind the device menu's "auto" (`LfoParamAddress.resolveDevice`), which the engine itself applies, so
+/// the Logic and the Ableton plug-ins cannot disagree.
 final class LfoDeviceAutoTests: XCTestCase {
     private func bit(_ d: Int) -> UInt32 { UInt32(1) << UInt32(d) }
+    private let auto = LfoParamAddress.autoChoice
+    private func resolve(_ choice: Int, _ found: UInt32, _ current: Int) -> Int {
+        LfoParamAddress.resolveDevice(choice: choice, found: found, current: current)
+    }
 
     func testByHandIsAlwaysTheChosenDevice() {
         for mask in [UInt32(0), bit(1), bit(0) | bit(2), 0b111] {
-            for manual in 0..<3 {
-                XCTAssertEqual(LfoDeviceAuto.resolve(auto: false, foundMask: mask, manual: manual), manual)
-            }
+            for choice in 0..<3 { for current in 0..<3 { XCTAssertEqual(resolve(choice, mask, current), choice) } }
         }
     }
 
     func testAutoFollowsTheConnectedDevice() {
-        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(2), manual: 0), 2, "only a TP-7: the TP-7")
-        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(1), manual: 0), 1)
+        XCTAssertEqual(resolve(auto, bit(2), 0), 2, "only a TP-7: the TP-7")
+        XCTAssertEqual(resolve(auto, bit(1), 0), 1)
     }
 
-    func testAutoKeepsTheChosenDeviceIfItIsConnected() {
-        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(0) | bit(2), manual: 2), 2)
-        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(0) | bit(2), manual: 0), 0)
+    func testAutoKeepsTheCurrentDeviceWhileItIsConnected() {
+        XCTAssertEqual(resolve(auto, bit(0) | bit(2), 2), 2)
+        XCTAssertEqual(resolve(auto, bit(0) | bit(2), 0), 0)
     }
 
-    func testAutoPicksTheFirstWhenTheChosenOneIsNotConnected() {
-        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(1) | bit(2), manual: 0), 1)
+    func testAutoPicksTheFirstWhenTheCurrentOneIsNotConnected() {
+        XCTAssertEqual(resolve(auto, bit(1) | bit(2), 0), 1)
     }
 
     func testAutoWithNothingConnectedChangesNothing() {
-        for manual in 0..<3 { XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: 0, manual: manual), manual) }
+        for current in 0..<3 { XCTAssertEqual(resolve(auto, 0, current), current) }
     }
 
-    func testOutOfRangeManualDoesNotCrash() {
-        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(1), manual: 9), 1)
-        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: bit(1), manual: -1), 1)
-        XCTAssertEqual(LfoDeviceAuto.resolve(auto: true, foundMask: 0, manual: 9), 9)
+    func testOutOfRangeValuesStayInRange() {
+        XCTAssertEqual(resolve(auto, bit(1), 9), 1)
+        XCTAssertEqual(resolve(auto, 0, 9), 2)
+        XCTAssertEqual(resolve(auto, 0, -1), 0)
+        XCTAssertEqual(resolve(7, 0, 1), 1, "a choice past auto is treated as auto")
+    }
+
+    /// A new instance follows the connected device; a device picked by hand is kept whatever is connected.
+    func testTheEngineResolvesTheDeviceItself() {
+        var core = LfoRenderCore()
+        XCTAssertEqual(core.value(LfoParamAddress.device), Float(auto), "auto by default")
+        XCTAssertEqual(core.value(LfoParamAddress.activeDevice), 0, "nothing connected: the OP-1")
+        core.set(LfoParamAddress.foundDevices, Float(bit(2)))
+        XCTAssertEqual(core.value(LfoParamAddress.activeDevice), 2, "the panel sees the TP-7 before any render")
+        core.render(sampleTime: 0, timing: LfoHostTiming(playing: false, beat: 0, tempo: 120, sampleRate: 48_000,
+                                                         frames: 512), events: nil)
+        XCTAssertEqual(core.activeDeviceIndex, 2)
+        core.set(LfoParamAddress.device, 1)   // the TX-6 by hand, though only a TP-7 is connected
+        core.render(sampleTime: 512, timing: LfoHostTiming(playing: false, beat: 0, tempo: 120, sampleRate: 48_000,
+                                                           frames: 512), events: nil)
+        XCTAssertEqual(core.activeDeviceIndex, 1)
+        // The device in use is the engine's own: a host or a state cannot set it.
+        core.set(LfoParamAddress.activeDevice, 0)
+        XCTAssertEqual(core.value(LfoParamAddress.activeDevice), 1)
+        // Host automation of the device parameter goes through the same rule (here: back to auto).
+        var ev = [LfoInEvent.parameter(LfoParamAddress.device, Float(auto))]
+        core.render(sampleTime: 1024, timing: LfoHostTiming(playing: false, beat: 0, tempo: 120, sampleRate: 48_000,
+                                                            frames: 512), inEvents: &ev, count: 1)
+        XCTAssertEqual(core.activeDeviceIndex, 2, "auto again: the connected TP-7")
     }
 
     /// Names as CoreMIDI shows them, matched by each profile's tokens (the app's own auto-detect test).
     func testFoundMaskFromEndpointNames() {
-        XCTAssertEqual(LfoDeviceAuto.foundMask(destinationNames: []), 0)
-        XCTAssertEqual(LfoDeviceAuto.foundMask(destinationNames: ["IAC Driver Bus 1", "Akai Network - MIDI"]), 0)
-        XCTAssertEqual(LfoDeviceAuto.foundMask(destinationNames: ["OP-1"]), bit(0))
-        XCTAssertEqual(LfoDeviceAuto.foundMask(destinationNames: ["TP-7"]), bit(2))
-        XCTAssertEqual(LfoDeviceAuto.foundMask(destinationNames: ["TX-6", "IAC Driver Bus 1", "tp7 Bluetooth"]), bit(1) | bit(2))
+        XCTAssertEqual(LfoMidiOut.foundMask(destinationNames: []), 0)
+        XCTAssertEqual(LfoMidiOut.foundMask(destinationNames: ["IAC Driver Bus 1", "Akai Network - MIDI"]), 0)
+        XCTAssertEqual(LfoMidiOut.foundMask(destinationNames: ["OP-1"]), bit(0))
+        XCTAssertEqual(LfoMidiOut.foundMask(destinationNames: ["TP-7"]), bit(2))
+        XCTAssertEqual(LfoMidiOut.foundMask(destinationNames: ["TX-6", "IAC Driver Bus 1", "tp7 Bluetooth"]), bit(1) | bit(2))
     }
 
-    /// The simulator has no MIDI: the live scan must simply find nothing there, not fail.
+    /// The simulator has no MIDI: the live scan must simply find nothing there, not fail, and report once.
     func testScanDoesNotCrash() {
-        _ = LfoDeviceAuto.scan()
+        var reports: [UInt32] = []
+        let out = LfoMidiOut { reports.append($0) }
+        out.start()
+        out.stop()
+        XCTAssertEqual(reports.count, 1, "the first scan always reports, so the engine knows")
+        XCTAssertEqual(out.foundMask, reports.first)
+    }
+
+    /// A state from before "auto" was a device value keeps what it meant.
+    func testAutoSavedBesideTheParametersBecomesTheDeviceValue() {
+        var on: [UInt64: Float] = [LfoParamAddress.device: 1]
+        LfoStateMigration.migrate(&on, fromVersion: 5, deviceAuto: true)
+        XCTAssertEqual(on[LfoParamAddress.device], Float(auto))
+        var off: [UInt64: Float] = [LfoParamAddress.device: 1]
+        LfoStateMigration.migrate(&off, fromVersion: 5, deviceAuto: false)
+        XCTAssertEqual(off[LfoParamAddress.device], 1)
+        var none: [UInt64: Float] = [LfoParamAddress.device: 2]
+        LfoStateMigration.migrate(&none, fromVersion: 4)
+        XCTAssertEqual(none[LfoParamAddress.device], 2, "a state from before the setting keeps its device")
+        XCTAssertEqual(LfoStateMigration.legacyDeviceAuto(["olfh.deviceAuto": true]), true, "the VST3's key")
+        XCTAssertEqual(LfoStateMigration.legacyDeviceAuto(["op1lfohero.deviceAuto": false]), false, "the AU's key")
+        XCTAssertNil(LfoStateMigration.legacyDeviceAuto([:]))
+        XCTAssertEqual(LfoStateMigration.port(["olfh.port": "IAC"]), "IAC")
+        XCTAssertEqual(LfoStateMigration.port([LfoStateMigration.portKey: "TP-7"]), "TP-7")
+        // The engine's own values are never restored, whatever the version.
+        var stray: [UInt64: Float] = [LfoParamAddress.activeDevice: 2, LfoParamAddress.foundDevices: 7]
+        LfoStateMigration.migrate(&stray, fromVersion: LfoStateMigration.currentVersion)
+        XCTAssertTrue(stray.isEmpty)
+    }
+}
+
+/// The address layout every saved project depends on, checked so that adding a device cannot silently alias one
+/// device's LFOs onto another's.
+final class LfoAddressLayoutTests: XCTestCase {
+    func testTheDeviceCountLiteralMatchesTheProfiles() {
+        XCTAssertEqual(LfoParamAddress.deviceCount, LfoParamTable.devices.count,
+                       "a new device needs its own block of LFOs, param list and state version: see blockBase")
+        XCTAssertEqual(LfoParamNames.deviceChoices.count, LfoParamAddress.autoChoice + 1, "auto is the last value")
+    }
+
+    func testBlocksDoNotOverlapAndKeepTheirAddresses() {
+        XCTAssertLessThanOrEqual(LfoParamAddress.blockSize, LfoParamAddress.blockStride)
+        XCTAssertEqual((0..<3).map { LfoParamAddress.blockBase($0) }, [100, 300, 500], "frozen: saved projects use them")
+        XCTAssertEqual(LfoParamAddress.count, 660)
+        for d in 0..<LfoParamAddress.deviceCount {
+            let base = LfoParamAddress.blockBase(d)
+            XCTAssertEqual(LfoParamAddress.locate(base)?.device, d)
+            XCTAssertEqual(LfoParamAddress.locate(base + LfoParamAddress.blockSize - 1)?.device, d)
+        }
+    }
+
+    func testPublishedAddressesAreUniqueAndNeverTheEnginesOwn() {
+        let addresses = LfoParamDescriptors.all.map(\.address)
+        XCTAssertEqual(Set(addresses).count, addresses.count, "two parameters on one address fail auval")
+        XCTAssertFalse(addresses.contains(LfoParamAddress.activeDevice))
+        XCTAssertFalse(addresses.contains(LfoParamAddress.foundDevices))
+        XCTAssertTrue(addresses.allSatisfy { Int($0) < LfoParamAddress.count })
+        for n in LfoFactoryPresets.all.indices {
+            let keys = LfoFactoryPresets.values(n).keys
+            XCTAssertFalse(keys.contains(LfoParamAddress.activeDevice) || keys.contains(LfoParamAddress.foundDevices),
+                           "a preset must not pin the device in use or the connected devices")
+            XCTAssertTrue(keys.allSatisfy { $0 < LfoParamAddress.blockBase(1) }, "presets touch only the OP-1's LFOs")
+        }
     }
 }
 

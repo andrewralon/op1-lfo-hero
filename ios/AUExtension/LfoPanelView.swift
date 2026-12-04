@@ -1,4 +1,4 @@
-import AudioToolbox
+import Foundation
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -12,44 +12,59 @@ import AppKit
 
 // MARK: - Source
 
-/// Where the panel reads and writes: the Audio Unit in a host, or a stand-alone engine in the
-/// Mac app's preview. Called on the main thread only.
+/// A control's gesture, so a host can record it as automation: a drag is `touch` … `value`s … `release`, and a
+/// menu pick or a step is all three at once. The same in every host (each plug-in turns it into its own API's).
+enum LfoGesture { case touch, value, release }
+
+/// Where the panel reads and writes: the Audio Unit (Logic), the VST3 (Ableton Live), or a stand-alone engine in
+/// the Mac app's preview. Everything the panel shows is drawn here from these, so the plug-ins look and behave the
+/// same; a source only answers questions. Called on the main thread only.
 protocol LfoPanelSource: AnyObject {
     func value(_ address: UInt64) -> Float
-    /// `event` brackets a drag with `.touch` … `.release`, so a host can record it as automation.
-    func set(_ address: UInt64, _ value: Float, _ event: AUParameterAutomationEventType)
+    func set(_ address: UInt64, _ value: Float, _ gesture: LfoGesture)
     func snapshot() -> LfoDisplaySnapshot
-    /// The footer: why nothing is moving (if it is not), then the host's tempo and MIDI out.
-    var panelStatus: LfoPanelStatus { get }
-    /// An extra menu in the footer, after "on stop", for something that exists only in one host: the
-    /// VST3's MIDI port (an Audio Unit's MIDI is routed by its host, so it has none). nil = no menu.
-    var footerMenu: LfoPanelMenu? { get }
-    /// Replaces the header's device menu, for a host that can tell which device is connected (the VST3 opens
-    /// the MIDI port itself, so it can offer "auto"). nil = the plain menu of the three devices.
-    var deviceMenu: LfoPanelMenu? { get }
+    /// False when the host gives no transport (it never "plays": only free-run moves the LFOs).
+    var hostHasTransport: Bool { get }
+    /// Whether the plug-in sends to the device's MIDI port itself (then the footer has a port menu), or its host
+    /// routes the MIDI (the iPad plug-in).
+    var sendsMidiDirectly: Bool { get }
+    /// The MIDI port chosen in the panel: "" = each device's own port, found by its name ("auto").
+    var midiPortChoice: String { get set }
+    /// Every MIDI port there is right now (the panel asks at most once a second).
+    func midiPortNames() -> [String]
+    /// What is wrong with where the MIDI goes, for the footer; nil when nothing is.
+    var midiProblem: String? { get }
+    /// Applies factory preset `index` (`LfoFactoryPresets`).
+    func applyPreset(_ index: Int)
 }
 
 extension LfoPanelSource {
-    var footerMenu: LfoPanelMenu? { nil }
-    var deviceMenu: LfoPanelMenu? { nil }
+    /// Every value of the preset, as edits the host hears about (a host may also have its own preset menu).
+    func applyPreset(_ index: Int) {
+        for (address, value) in LfoFactoryPresets.values(index).sorted(by: { $0.key < $1.key }) {
+            set(address, value, .value)
+        }
+    }
+
+    /// The footer's status: why nothing is moving (if it is not), and anything wrong with the MIDI out.
+    var panelStatus: LfoPanelStatus {
+        var alert: String?
+        if !snapshot().running {
+            alert = hostHasTransport ? "stopped" : "no transport: set when stopped to free-run"
+        }
+        return LfoPanelStatus(alert: alert, detail: midiProblem ?? "")
+    }
 }
 
-/// The footer's extra menu (see `LfoPanelSource.footerMenu`): drawn like the panel's own menus.
+/// One of the panel's menus that the model builds (device, midi port): drawn like the panel's own menus.
 struct LfoPanelMenu: Equatable {
-    var label: String
     var options: [String]
     var selection: Int
     /// The field's width in characters. A longer option is cut in the field and whole in the menu.
     var width: Int
-    /// Not compared: the model only redraws when what is shown changes.
-    var choose: (Int) -> Void
-
-    static func == (a: LfoPanelMenu, b: LfoPanelMenu) -> Bool {
-        a.label == b.label && a.options == b.options && a.selection == b.selection && a.width == b.width
-    }
 }
 
-struct LfoPanelStatus {
+struct LfoPanelStatus: Equatable {
     /// Shown first and brighter, e.g. "stopped". nil while running.
     var alert: String?
     var detail: String
@@ -67,10 +82,10 @@ final class LfoPanelModel: ObservableObject {
     weak var source: LfoPanelSource? { didSet { refresh() } }
     @Published private(set) var values: [Float]
     @Published var selected = 0
-    /// The source's extra footer menu, polled with the values and published only when it changes.
-    @Published private(set) var footerMenu: LfoPanelMenu?
-    /// The same for the header's device menu (see `LfoPanelSource.deviceMenu`).
-    @Published private(set) var deviceMenu: LfoPanelMenu?
+    /// The MIDI ports, read from the source at most once a second, and the chosen one.
+    @Published private(set) var ports: [String] = []
+    @Published private(set) var portChoice = ""
+    private var portsRead = Date.distantPast
     /// Redraws the live parts (waveform, tempo, status) 30 times a second.
     let ticker = PanelTicker()
     private var timer: Timer?
@@ -105,10 +120,14 @@ final class LfoPanelModel: ObservableObject {
         var next = values
         for a in next.indices { next[a] = source.value(UInt64(a)) }
         if next != values { values = next }
-        let menu = source.footerMenu
-        if menu != footerMenu { footerMenu = menu }
-        let device = source.deviceMenu
-        if device != deviceMenu { deviceMenu = device }
+        guard source.sendsMidiDirectly else { return }
+        if Date().timeIntervalSince(portsRead) >= 1 {
+            portsRead = Date()
+            let names = source.midiPortNames()
+            if names != ports { ports = names }
+        }
+        let chosen = source.midiPortChoice
+        if chosen != portChoice { portChoice = chosen }
     }
 
     // MARK: Reading
@@ -116,7 +135,55 @@ final class LfoPanelModel: ObservableObject {
     func index(_ address: UInt64) -> Int { Int(values[Int(address)].rounded()) }
     func flag(_ address: UInt64) -> Bool { values[Int(address)] >= 0.5 }
 
-    var device: Int { min(max(index(LfoParamAddress.device), 0), LfoParamTable.devices.count - 1) }
+    /// The device in use: the device menu's choice, or under "auto" the connected one. Its LFOs are the ones shown.
+    var device: Int { min(max(index(LfoParamAddress.activeDevice), 0), LfoParamAddress.deviceCount - 1) }
+    /// Bit d: device d is connected (its MIDI port is there).
+    var foundDevices: UInt32 { UInt32(max(0, values[Int(LfoParamAddress.foundDevices)])) }
+    var deviceIsAuto: Bool { index(LfoParamAddress.device) == LfoParamAddress.autoChoice }
+
+    /// "auto (tp7)" once a device is seen (the one auto drives, or would drive), else "auto".
+    private var autoLabel: String {
+        let found = foundDevices
+        guard found != 0 else { return "auto" }
+        let d = deviceIsAuto ? device
+            : LfoParamAddress.resolveDevice(choice: LfoParamAddress.autoChoice, found: found, current: device)
+        return "auto (\(LfoParamNames.devices[d]))"
+    }
+
+    /// The header's device menu: "auto" first, then the devices. The parameter keeps "auto" last
+    /// (`LfoParamAddress.autoChoice`), so each device's value keeps its meaning.
+    var deviceMenu: LfoPanelMenu {
+        let choice = index(LfoParamAddress.device)
+        return LfoPanelMenu(options: [autoLabel] + LfoParamNames.devices,
+                            selection: choice == LfoParamAddress.autoChoice ? 0 : choice + 1, width: 10)
+    }
+
+    func chooseDevice(_ menuIndex: Int) {
+        choose(LfoParamAddress.device, menuIndex == 0 ? LfoParamAddress.autoChoice : menuIndex - 1)
+    }
+
+    /// The footer's port menu: "auto" (each device's own port, by name), then every port. A chosen port that is
+    /// not there right now stays listed, so the menu still says what was chosen.
+    var portMenu: LfoPanelMenu {
+        let found = foundDevices & (UInt32(1) << UInt32(device)) != 0
+        var options = [found && portChoice.isEmpty ? "auto (\(LfoParamNames.devices[device]))" : "auto"] + ports
+        var selection = 0
+        if !portChoice.isEmpty {
+            if let i = ports.firstIndex(of: portChoice) { selection = i + 1 }
+            else { options.append(portChoice); selection = options.count - 1 }
+        }
+        return LfoPanelMenu(options: options, selection: selection, width: 16)
+    }
+
+    func choosePort(_ menuIndex: Int) {
+        let menu = portMenu
+        guard menu.options.indices.contains(menuIndex) else { return }
+        let name = menuIndex == 0 ? "" : menu.options[menuIndex]
+        source?.midiPortChoice = name
+        portChoice = name
+    }
+
+    func applyPreset(_ index: Int) { source?.applyPreset(index) }
 
     /// The lfo clock parameter (`LfoClockSettings.Choice`): project, fixed or multiplier.
     static let project = LfoClockSettings.Choice.project.rawValue
@@ -161,10 +228,9 @@ final class LfoPanelModel: ObservableObject {
 
     // MARK: Writing
 
-    func set(_ address: UInt64, _ value: Float,
-             _ event: AUParameterAutomationEventType = .value) {
+    func set(_ address: UInt64, _ value: Float, _ gesture: LfoGesture = .value) {
         values[Int(address)] = value
-        source?.set(address, value, event)
+        source?.set(address, value, gesture)
     }
 
     /// A discrete choice (menu, button): one touch-value-release, so Touch mode records it.
@@ -344,25 +410,28 @@ private struct PanelHeader: View {
 
     var body: some View {
         // No title: the host names the plug-in on its own window (Logic: at the bottom).
-        // Three anchors: device at the left, the lfo clock centred, the tempo at the right.
-        ZStack {
-            HStack {
-                Labeled("device") {
-                    if let menu = model.deviceMenu {
-                        MenuField(options: menu.options, selection: menu.selection, width: menu.width) { menu.choose($0) }
-                    } else {
-                        MenuField(options: LfoParamNames.devices, selection: model.index(LfoParamAddress.device)) {
-                            model.choose(LfoParamAddress.device, $0)
-                        }
-                    }
-                }
-                Spacer(minLength: 0)
+        // Left to right: device and presets, the lfo clock between two equal spacers (centred while it fits, and
+        // pushed aside rather than overlapping when "fixed" widens it), the tempo at the right. When that is too wide
+        // (the clock on "fixed", whose own fields already say the tempo), the tempo readout gives way.
+        ViewThatFits(in: .horizontal) {
+            row(readout: true)
+            row(readout: false)
+        }
+    }
+
+    private func row(readout: Bool) -> some View {
+        HStack(spacing: m.gap) {
+            Labeled("device") {
+                let menu = model.deviceMenu
+                MenuField(options: menu.options, selection: menu.selection, width: menu.width) { model.chooseDevice($0) }
             }
+            MenuField(options: LfoFactoryPresets.all.map(\.name), selection: -1, title: "presets") {
+                model.applyPreset($0)
+            }
+            Spacer(minLength: m.gap)
             LfoClockGroup(model: model)
-            HStack {
-                Spacer(minLength: 0)
-                LiveBpm(model: model)
-            }
+            Spacer(minLength: m.gap)
+            if readout { LiveBpm(model: model) }
         }
     }
 }
@@ -745,9 +814,10 @@ private struct PanelFooter: View {
                     model.choose(LfoParamAddress.onStop, $0)
                 }
             }
-            if let menu = model.footerMenu {
-                Labeled(menu.label) {
-                    MenuField(options: menu.options, selection: menu.selection, width: menu.width) { menu.choose($0) }
+            if model.source?.sendsMidiDirectly == true {
+                Labeled("midi port") {
+                    let menu = model.portMenu
+                    MenuField(options: menu.options, selection: menu.selection, width: menu.width) { model.choosePort($0) }
                 }
             }
             Spacer(minLength: m.gap)
@@ -796,11 +866,15 @@ private struct MenuField: View {
     let selection: Int
     /// A fixed width in characters, for a menu whose options are not known up front.
     var width: Int? = nil
+    /// Shown in the field instead of the selection, for a menu of actions (presets): no choice is current.
+    var title: String? = nil
     let onPick: (Int) -> Void
     private var template: String? {
         if let width { return String(repeating: "0", count: width) }
+        if let title { return title }
         return options.max { $0.count < $1.count }
     }
+    private var shown: String { title ?? (options.indices.contains(selection) ? options[selection] : "—") }
     @Environment(\.panelMetrics) private var m
 
     var body: some View {
@@ -818,14 +892,14 @@ private struct MenuField: View {
                     // A fixed-width field: the template alone sets the width, and a longer name is cut
                     // in the middle, so "…DAW Control" and "…MIDI" stay apart.
                     Text(template).lineLimit(1).hidden().overlay(alignment: .leading) {
-                        Text(options.indices.contains(selection) ? options[selection] : "—")
+                        Text(shown)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                 } else {
                     ZStack(alignment: .leading) {
                         if let template { Text(template).lineLimit(1).hidden() }
-                        Text(options.indices.contains(selection) ? options[selection] : "—")
+                        Text(shown)
                             .lineLimit(1)
                     }
                 }

@@ -112,6 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 private struct InstructionsView: View {
     @Environment(\.openWindow) private var openWindow
+    // The plug-in sends to the device's port itself (1.2.0, `LfoMidiOut`), so the External Instrument only brings the
+    // device's audio back; it is kept because a MIDI FX slot needs an instrument on the strip.
     // Checked against Logic Pro 13 on 2026-11-27: Apple's guide ("Use MIDI plug-ins", "External
     // Instrument") for the slot names and menu paths, and a real session for the rest (the
     // restart, the Stereo submenu, the "OP-1" port name, Controls in the View menu). The traps:
@@ -126,8 +128,9 @@ private struct InstructionsView: View {
         "create a **software instrument** track",
         "show its channel strip: press **i** for the inspector or **x** for the mixer",
         "click the **instrument** slot and choose **utility → external instrument → stereo**",
-        "in the external instrument window, set **midi destination** to your device and **midi channel** to **all**",
+        "in the external instrument window, set **midi destination** to **none**: the plug-in sends to your device itself (set **audio input** to hear the device in logic)",
         "on the channel strip, click the **midi fx** slot and choose **audio units → andrew\u{00A0}ralon → op1\u{00A0}lfo\u{00A0}hero**",   // names never split
+        "the plug-in finds your device: **device** and **midi port** read **auto (op1)** (or tx6, tp7)",
         "edit lfos in the plug-in and press **play** to send to your device",
     ]
 

@@ -6,6 +6,8 @@ import Foundation
 /// Labels for the plug-in's parameters, for hosts and the plug-in UI. Lowercase, as everywhere.
 enum LfoParamNames {
     static let devices = LfoParamTable.devices.map { $0.id }      // "op1", "tx6", "tp7"
+    /// The device parameter's values: the devices, then "auto" (`LfoParamAddress.autoChoice`).
+    static let deviceChoices = devices + ["auto"]
     static let tracks = ["m", "1", "2", "3", "4", "5", "6"]
     static let waves = LfoWave.allCases.map { $0.rawValue }
     /// By `LfoClockSettings.Choice`.
@@ -81,7 +83,7 @@ enum LfoParamDescriptors {
                                           unit: unit, strings: [], groupId: group?.0, groupName: group?.1))
         }
 
-        menu("device", "device", LfoParamAddress.device, LfoParamNames.devices)
+        menu("device", "device", LfoParamAddress.device, LfoParamNames.deviceChoices)
         menu("clockMode", "lfo clock", LfoParamAddress.clockMode, LfoParamNames.clockModes)
         number("fixedBpm", "fixed bpm", LfoParamAddress.fixedBpm,
                Float(TempoLimits.min), Float(TempoLimits.max), .bpm)
@@ -134,50 +136,6 @@ enum LfoParamDescriptors {
     }()
 }
 
-// MARK: - Device auto (off the render thread)
-
-/// "auto" for the plug-in's device menu: follow whichever of the three devices is connected. One rule for
-/// every host, so the Logic and the Ableton plug-ins agree. A device counts as connected when an online MIDI
-/// destination's name matches its profile (`DeviceProfile.matches`, the same test the app's auto-detect uses).
-enum LfoDeviceAuto {
-    /// The device to drive. By hand it is `manual`. In auto it is `manual` if that device is connected, else
-    /// the first connected one, else `manual` (so nothing changes while nothing is plugged in).
-    static func resolve(auto: Bool, foundMask: UInt32, manual: Int) -> Int {
-        let count = min(LfoParamTable.devices.count, 32)
-        guard auto, foundMask != 0 else { return manual }
-        if manual >= 0, manual < count, foundMask & (UInt32(1) << UInt32(manual)) != 0 { return manual }
-        for d in 0..<count where foundMask & (UInt32(1) << UInt32(d)) != 0 { return d }
-        return manual
-    }
-
-    /// Bit d is set when some name in `destinationNames` matches device d.
-    static func foundMask(destinationNames: [String]) -> UInt32 {
-        var mask: UInt32 = 0
-        for (d, profile) in LfoParamTable.devices.enumerated() where d < 32 {
-            if destinationNames.contains(where: { profile.matches(endpointName: $0) }) { mask |= UInt32(1) << UInt32(d) }
-        }
-        return mask
-    }
-
-    /// The online MIDI destinations' display names.
-    static func destinationNames() -> [String] {
-        var names: [String] = []
-        for i in 0..<MIDIGetNumberOfDestinations() {
-            let e = MIDIGetDestination(i)
-            var offline: Int32 = 0
-            MIDIObjectGetIntegerProperty(e, kMIDIPropertyOffline, &offline)
-            var name: Unmanaged<CFString>?
-            guard offline == 0, MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &name) == noErr,
-                  let n = name?.takeRetainedValue() else { continue }
-            names.append(n as String)
-        }
-        return names
-    }
-
-    /// Which devices are connected right now.
-    static func scan() -> UInt32 { foundMask(destinationNames: destinationNames()) }
-}
-
 // MARK: - Factory presets (off the render thread)
 
 /// The plug-in's factory presets, as complete parameter states. All are for the OP-1 Field.
@@ -223,9 +181,12 @@ enum LfoFactoryPresets {
     static func values(_ n: Int) -> [UInt64: Float] {
         let preset = all[max(0, min(all.count - 1, n))]
         var v: [UInt64: Float] = [:]
-        // The globals and the OP-1's own LFOs: the presets are the OP-1's and must not touch another device's set.
-        for a in 0..<Int(LfoParamAddress.blockBase(1)) { v[UInt64(a)] = LfoParamDefaults.value(UInt64(a)) }
-        v[LfoParamAddress.device] = 0
+        // The published globals and the OP-1's own LFOs: the presets are the OP-1's and must not touch another
+        // device's set, nor the engine's own values (the device in use, the connected devices).
+        for d in LfoParamDescriptors.all where d.address < LfoParamAddress.blockBase(1) {
+            v[d.address] = LfoParamDefaults.value(d.address)
+        }
+        v[LfoParamAddress.device] = 0   // the OP-1, by hand: "auto" off
         let op1 = LfoParamTable.params[0]
         typealias F = LfoParamAddress.Slot
         for i in 0..<LfoKernel.capacity {
@@ -255,8 +216,11 @@ enum LfoFactoryPresets {
 /// - A slot's param index: versions 1-2 indexed the device profile's whole `params` list;
 ///   version 3 the list without the OP-1's tempo; version 4 `LfoParamTable.params`, without
 ///   anything the plug-in cannot drive (tempo, and seven TP-7 transport, record and loop entries).
+/// - Version 5 gave each device its own LFOs (see `migrate`).
+/// - Version 6 made "auto" a value of the device parameter. Version 5 kept it beside the parameters, as
+///   `op1lfohero.deviceAuto` (the Audio Unit) or `olfh.deviceAuto` (the VST3): `legacyDeviceAuto` reads either.
 enum LfoStateMigration {
-    static let currentVersion = 5
+    static let currentVersion = 6
 
     private static let v1Ratios: [Double] = [1.0 / 2, 2.0 / 3, 3.0 / 4, 1, 4.0 / 3, 3.0 / 2, 2, 0, 1.0 / 4, 4]
 
@@ -288,7 +252,10 @@ enum LfoStateMigration {
 
     /// Bring a saved state's parameter values up to the current layout, in place. The Audio Unit's
     /// state setter and the VST3's both call this, so a state means the same in either.
-    static func migrate(_ values: inout [UInt64: Float], fromVersion version: Int) {
+    static func migrate(_ values: inout [UInt64: Float], fromVersion version: Int, deviceAuto: Bool? = nil) {
+        // Never restored from a state: the engine works them out (a stray one would pin the device).
+        values[LfoParamAddress.activeDevice] = nil
+        values[LfoParamAddress.foundDevices] = nil
         if version < 2, let mode = values[LfoParamAddress.clockMode],
            let ratio = values[LfoParamAddress.clockRatio] {
             let clock = clockFromV1(mode: mode, ratio: ratio)
@@ -329,5 +296,18 @@ enum LfoStateMigration {
                 }
             }
         }
+        // "auto" was kept beside the parameters; a state without it predates the setting and keeps its device.
+        if version < 6, deviceAuto == true { values[LfoParamAddress.device] = Float(LfoParamAddress.autoChoice) }
+    }
+
+    /// Version 5's "auto" setting, saved beside the parameters by either plug-in; nil when the state has none.
+    static func legacyDeviceAuto(_ state: [String: Any]) -> Bool? {
+        (state["op1lfohero.deviceAuto"] as? Bool) ?? (state["olfh.deviceAuto"] as? Bool)
+    }
+
+    /// The saved MIDI port choice ("" = each device's own port), under its current key or the VST3's earlier one.
+    static let portKey = "op1lfohero.port"
+    static func port(_ state: [String: Any]) -> String {
+        (state[portKey] as? String) ?? (state["olfh.port"] as? String) ?? ""
     }
 }

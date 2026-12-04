@@ -1,0 +1,251 @@
+import CoreMIDI
+import Foundation
+
+// The plug-in's own MIDI out, for the Audio Unit (Logic) and the VST3 (Ableton Live) alike: one set of rules for
+// finding the device's port, sending to it and telling the app a plug-in is sending.
+//
+// Why a plug-in sends to the port itself rather than through its host: Live merges every MIDI channel into one
+// when it routes MIDI between tracks, and Logic needs an External Instrument set by hand to the right port, which
+// no plug-in can change (notes/RESEARCH.md). Sending directly keeps every channel, needs no routing, and follows
+// whichever device is plugged in. Each message is timestamped to its own moment, so the timing does not depend on
+// the host's buffer size (measured in notes/PLANS.md, E6-E9).
+//
+// Threads: `sender` is used by the render thread only, and never locks or allocates. Everything else runs on the
+// main thread or on this object's own serial queue, where a 1 s timer looks for the ports again (a host may give a
+// plug-in no run loop, so CoreMIDI's change notification cannot be relied on).
+
+/// What the render thread uses to send: plain pointers, shared with the `LfoMidiOut` that owns them.
+struct LfoMidiSender {
+    /// Per device: the destination to send to (0 = none found). Written by the scan, read by the render thread
+    /// (an aligned UInt32: a racy read sees the old or the new value, either of which is fine).
+    let dest: UnsafeMutablePointer<MIDIEndpointRef>
+    /// [0] host time of the last send, [1] host time the host was last seen playing, [2] messages sent,
+    /// [3] the device the render thread last sent for.
+    let stats: UnsafeMutablePointer<UInt64>
+    let port: MIDIPortRef
+    fileprivate let packets: UnsafeMutableRawPointer
+    fileprivate static let packetBytes = 65_536
+    /// Host-time ticks per nanosecond.
+    let ticksPerNs: Double
+    /// `LfoParamAddress.deviceCount`, copied: the render path may only call code in this file (`@_noLocks` refuses
+    /// another file's statics in a Debug build).
+    let devices: Int
+
+    /// Render thread. Sends `out[0..<count]` to `device`'s port, each message at the host time of its own sample:
+    /// `hostTime` is the host time of sample `bufferStart`. Messages are in time order (as `LfoRenderCore.out` is).
+    @_noLocks
+    func send(_ out: UnsafePointer<LfoOutEvent>, count: Int, device: Int, bufferStart: Int64, sampleRate: Double,
+              hostTime: UInt64, playing: Bool) {
+        if device >= 0 && device < devices { stats[3] = UInt64(device) }
+        if playing { stats[1] = hostTime }
+        guard count > 0, device >= 0, device < devices, sampleRate > 0 else { return }
+        let to = dest[device]
+        guard to != 0 else { return }
+        let list = packets.assumingMemoryBound(to: MIDIPacketList.self)
+        var packet = _unsafePerformance { MIDIPacketListInit(list) }
+        var i = 0
+        while i < count {
+            let e = out[i]
+            let offset = Double(max(0, e.sampleTime - bufferStart)) / sampleRate * 1.0e9 * ticksPerNs
+            let when = hostTime &+ UInt64(offset)
+            // Room for this one (a packet is its timestamp, length and bytes, 4-byte aligned): else send what there is
+            // and start a new list. Checked here because `MIDIPacketListAdd` cannot say it is full in Swift.
+            // `packet` is the last packet written (a message at the same moment is merged into it): count its bytes
+            // too, its length being the UInt16 after its 8-byte timestamp (MIDIPacket is packed to 4 bytes).
+            let current = UnsafeRawPointer(packet)
+            let used = (current - UnsafeRawPointer(packets)) + 10 + Int(current.load(fromByteOffset: 8, as: UInt16.self))
+            if used + 64 > Self.packetBytes {
+                _ = _unsafePerformance { MIDISend(port, to, list) }
+                packet = _unsafePerformance { MIDIPacketListInit(list) }
+            }
+            var bytes = (e.status, e.data1, e.data2)
+            let length = Int(e.length)
+            packet = withUnsafePointer(to: &bytes) { p in
+                p.withMemoryRebound(to: UInt8.self, capacity: 3) { b in
+                    _unsafePerformance { MIDIPacketListAdd(list, Self.packetBytes, packet, when, length, b) }
+                }
+            }
+            i += 1
+        }
+        _ = _unsafePerformance { MIDISend(port, to, list) }
+        stats[0] = hostTime
+        stats[2] &+= UInt64(count)
+    }
+
+    /// Render thread: records a buffer sent through the host instead (the iPad plug-in), so "a plug-in is sending"
+    /// still works there.
+    @_noLocks
+    func noteHostSend(count: Int, device: Int, hostTime: UInt64, playing: Bool) {
+        if device >= 0 && device < devices { stats[3] = UInt64(device) }
+        if playing { stats[1] = hostTime }
+        if count > 0 { stats[0] = hostTime; stats[2] &+= UInt64(count) }
+    }
+}
+
+final class LfoMidiOut {
+    /// Whether this platform sends to the port itself. On iOS it is untested whether an extension may (notes/
+    /// RESEARCH.md), so the iPad plug-in keeps sending through its host; it still uses the scan for "auto".
+    #if os(macOS)
+    static let sendsDirectly = true
+    #else
+    static let sendsDirectly = false
+    #endif
+
+    let sender: LfoMidiSender
+    /// Called on this object's queue whenever the set of devices with a port changes: bit d = device d.
+    private let onFound: (UInt32) -> Void
+    private var client: MIDIClientRef = 0
+    private let queue = DispatchQueue(label: "op1 lfo hero midi out")
+    private var timer: DispatchSourceTimer?
+    private let lock = NSLock()
+    private var choice = ""            // under `lock`; "" = each device's own port, found by name
+    private var mask: UInt32 = 0       // on `queue`
+    private var reported = false       // on `queue`: whether `onFound` has been called yet
+
+    init(onFound: @escaping (UInt32) -> Void) {
+        self.onFound = onFound
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        var port: MIDIPortRef = 0
+        if Self.sendsDirectly {
+            MIDIClientCreate("op1 lfo hero" as CFString, nil, nil, &client)
+            MIDIOutputPortCreate(client, "out" as CFString, &port)
+        }
+        let dest = UnsafeMutablePointer<MIDIEndpointRef>.allocate(capacity: LfoParamAddress.deviceCount)
+        dest.initialize(repeating: 0, count: LfoParamAddress.deviceCount)
+        let stats = UnsafeMutablePointer<UInt64>.allocate(capacity: 4)
+        stats.initialize(repeating: 0, count: 4)
+        let packets = UnsafeMutableRawPointer.allocate(byteCount: LfoMidiSender.packetBytes, alignment: 8)
+        sender = LfoMidiSender(dest: dest, stats: stats, port: port, packets: packets,
+                               ticksPerNs: Double(timebase.denom) / Double(timebase.numer),
+                               devices: LfoParamAddress.deviceCount)
+    }
+
+    deinit {
+        // Not `stop()`: the last reference can go inside a tick, on the queue, where waiting for the queue would
+        // deadlock. A tick holds its own reference, so none is in flight here.
+        timer?.cancel()
+        if sender.port != 0 { MIDIPortDispose(sender.port) }
+        if client != 0 { MIDIClientDispose(client) }
+        sender.dest.deallocate()
+        sender.stats.deallocate()
+        sender.packets.deallocate()
+    }
+
+    /// Looks for the ports now, then once a second. Safe to call again.
+    func start() {
+        queue.sync { scan() }
+        guard timer == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(100))
+        t.setEventHandler { [weak self] in self?.tick() }
+        t.resume()
+        timer = t
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+        queue.sync { }   // a scan in flight finishes before anything is torn down
+    }
+
+    /// The port chosen in the panel: "" = each device's own port, found by its name ("auto").
+    var portChoice: String {
+        get { lock.lock(); defer { lock.unlock() }; return choice }
+        set {
+            lock.lock(); choice = newValue; lock.unlock()
+            queue.async { [weak self] in self?.scan() }
+        }
+    }
+
+    /// Bit d is set when device d has a port (with a chosen port: every bit, when that port is there).
+    var foundMask: UInt32 { queue.sync { mask } }
+
+    /// Bit d is set when some name matches device d (`DeviceProfile.matches`, the app's own auto-detect test).
+    static func foundMask(destinationNames: [String]) -> UInt32 {
+        var mask: UInt32 = 0
+        for d in 0..<LfoParamAddress.deviceCount where destinationNames.contains(where: {
+            LfoParamTable.devices[d].matches(endpointName: $0)
+        }) { mask |= UInt32(1) << UInt32(d) }
+        return mask
+    }
+
+    /// The panel's port menu: every online destination's name.
+    static func portNames() -> [String] { destinations().map(\.name) }
+
+    /// What the footer says when something is wrong with where the MIDI goes, else nil. `device` is the engine's
+    /// device in use, `auto` whether the device menu is on "auto".
+    func problem(device: Int, auto: Bool) -> String? {
+        guard Self.sendsDirectly else { return nil }
+        let found = device >= 0 && device < LfoParamAddress.deviceCount && sender.dest[device] != 0
+        if found { return nil }
+        let chosen = portChoice
+        if !chosen.isEmpty { return "no \(chosen) port found" }
+        if auto { return "no device found" }
+        let devices = LfoParamTable.devices
+        let token = devices.indices.contains(device) ? devices[device].nameTokens.first ?? "device" : "device"
+        return "no \(token) port found"
+    }
+
+    // MARK: Queue
+
+    private func tick() {
+        scan()
+        postPresence()
+    }
+
+    /// Finds each device's destination again: unplugged and replugged, or switched on after the host started.
+    private func scan() {
+        let chosen = portChoice
+        let all = Self.destinations()
+        let picked = chosen.isEmpty ? nil : all.first { $0.name == chosen }?.ref
+        var next: UInt32 = 0
+        for d in 0..<LfoParamAddress.deviceCount {
+            let ref: MIDIEndpointRef
+            if chosen.isEmpty {
+                let profile = LfoParamTable.devices[d]
+                ref = all.first { profile.matches(endpointName: $0.name) }?.ref ?? 0
+            } else {
+                ref = picked ?? 0   // one instance drives one device: the chosen port serves whichever it is
+            }
+            if Self.sendsDirectly { sender.dest[d] = ref }
+            if ref != 0 { next |= 1 << UInt32(d) }
+        }
+        if next != mask || !reported {
+            mask = next
+            reported = true
+            onFound(next)
+        }
+    }
+
+    /// "A plug-in is sending" for the device this instance drives (the app warns about two senders on one device):
+    /// while the host is playing and something has been sent, or while something was sent in the last 3 s (a
+    /// free-running LFO with the host stopped). A slow LFO can hold one value for longer than a second, so it is
+    /// not "sent in the last second".
+    private func postPresence() {
+        let s = sender.stats
+        let d = Int(s[3])
+        guard d >= 0, d < LfoParamAddress.deviceCount, s[2] > 0 else { return }
+        if Self.sendsDirectly && sender.dest[d] == 0 { return }
+        let now = mach_absolute_time()
+        let ticks = { (seconds: Double) in UInt64(seconds * 1.0e9 * self.sender.ticksPerNs) }
+        let playing = s[1] != 0 && now &- s[1] < ticks(1.5)
+        let recent = s[0] != 0 && now &- s[0] < ticks(3.0)
+        if playing || recent { PluginPresence.post(device: LfoParamTable.devices[d].id) }
+    }
+
+    private static func destinations() -> [(ref: MIDIEndpointRef, name: String)] {
+        var out: [(ref: MIDIEndpointRef, name: String)] = []
+        for i in 0..<MIDIGetNumberOfDestinations() {
+            let e = MIDIGetDestination(i)
+            var offline: Int32 = 0
+            MIDIObjectGetIntegerProperty(e, kMIDIPropertyOffline, &offline)
+            var name: Unmanaged<CFString>?
+            // Skip offline endpoints: unplugging leaves stale same-named ones behind.
+            guard offline == 0, MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &name) == noErr,
+                  let n = name?.takeRetainedValue() as String?, !n.isEmpty else { continue }
+            out.append((e, n))
+        }
+        return out
+    }
+}
