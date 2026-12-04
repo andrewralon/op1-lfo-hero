@@ -113,3 +113,54 @@ git worktree does not have it: load it from the main checkout without printing i
 - [ ] Close the issues the release resolved, and move finished items under `## Done` in `FEATURES.md`.
 - [ ] Update `RELEASE_READINESS.md`, or replace it with the next release's snapshot if one was written.
 - [ ] Clean up what the release left around: local build folders, test simulators, merged branches.
+
+## 8. Mac app and plug-in
+The Mac app (`OP1LFOHeroMac`, the container for the Logic plug-in) shares the iOS app's App Store
+record: same bundle ID, one purchase (universal purchase). It still has its **own** version, build
+numbers, TestFlight builds, screenshots, description and review, so it can ship on its own
+schedule. `CLAUDE.md` ("Audio Unit plug-in") has the build, `auval` and Logic details.
+
+### Once, before the first Mac release
+- [ ] Developer portal: register the iOS extension's App ID `com.andrewralon.op1-lfo-hero.au`, then
+      `cd ios && fastlane ios certs` (not read-only) so `match` creates its profiles. **The next iOS
+      release needs this too**: the iOS app now embeds the extension, and `fastlane ios beta` runs
+      `match` read-only. (The Mac targets sign automatically; Xcode creates their profiles.)
+- [ ] App Store Connect → the app → add the **macOS** platform to the existing record.
+- [ ] Pricing and Availability: turn off "iPhone and iPad apps on Apple silicon Macs", so a Mac
+      never gets the iPad build (a second copy of the same plug-in codes) next to the Mac one.
+- [ ] Decide whether the iOS plug-in ships in the next iOS release. It is in the iOS app on this
+      branch but untested on the iPad (`notes/PLANS.md` 2.7, 3.1, 3.3).
+
+### Every Mac release
+- [ ] `MARKETING_VERSION` of `OP1LFOHeroMac` **and** `OP1LFOHeroMacAU`, Debug and Release (four
+      places). The app and its extension must have the same version; the build number comes from
+      the lane, as on iOS.
+- [ ] Bump the `version` integer in `ios/AUExtension/Info.plist` (`major << 16 | minor << 8 | patch`).
+- [ ] Nothing frozen changed: component codes, parameter addresses and identifiers, preset order
+      (`CLAUDE.md`, "Frozen at the first public release"). If a value's meaning changed, it has a
+      migration in `fullState`.
+- [ ] Unit tests (same command as section 3; the kernel and render-core tests cover the plug-in).
+- [ ] `auval -v aumi olfh Arln` passes on a Release build.
+- [ ] `fastlane mac beta`, install the TestFlight build, quit and reopen Logic, and run the plug-in
+      with a real device: the screenshot preset moves p1/p2/p3, save and reopen a project, automate
+      a parameter, switch the device. App Store signing is not the debug signing that was tested
+      before, so this is not optional.
+- [ ] Mac App Store screenshots (16:10: 1280×800, 1440×900, 2560×1600 or 2880×1800): Logic with
+      the plug-in open on an External Instrument strip. `--panel-snapshot --size` makes panel-only
+      shots for detail.
+- [ ] macOS "What's New", description and keywords in App Store Connect (separate from the iOS
+      ones), and the reviewer notes below.
+- [ ] Submit the Mac version in App Store Connect.
+- [ ] The site: say the app store listing covers the mac, in `docs/index.html`.
+
+### Reviewer notes (draft)
+App Review may reject a Mac app that looks like an installer for something else, so say plainly
+where the functionality is:
+
+> op1 lfo hero for Mac is an Audio Unit MIDI effect for Logic Pro. The app installs it and explains
+> how to use it. To see it without any hardware: open the app and click "preview the plug-in's
+> panel" (it runs the real LFO engine at 130 bpm). In Logic Pro: create a software instrument
+> track, add MIDI FX → Audio Units → andrew ralon → op1 lfo hero, and press play; the waveform and
+> values in the plug-in's window move. The MIDI it generates is meant for a Teenage Engineering
+> OP-1 Field, TX-6 or TP-7 connected by USB, through Logic's External Instrument; the device is
+> not needed to see the plug-in run.

@@ -28,6 +28,8 @@ ios/
     LFOHeroApp.swift
   Assets.xcassets/
   Info.plist                ← UIBackgroundModes: audio (merged with auto-generated plist)
+  AUExtension/              ← the Audio Unit plug-in (iOS + macOS targets share these files)
+  MacApp/                   ← the macOS container app that installs the plug-in
 ```
 
 All source files live in the repo — no separate Xcode directory, no rsync step. Edit Swift files directly in `ios/Sources/`, then build in Xcode.
@@ -110,7 +112,7 @@ New UI buttons/screens should get an `.accessibilityIdentifier(...)` so they can
 
 ## Release workflow (Fastlane)
 
-All lanes run from `ios/` with `bundle exec fastlane <lane>`. Credentials live in `ios/fastlane/.env` (gitignored).
+All lanes run from `ios/` with `bundle exec fastlane <lane>` (the iOS lanes) or `bundle exec fastlane mac <lane>`. Credentials live in `ios/fastlane/.env` (gitignored).
 
 | Lane | What it does |
 |------|--------------|
@@ -118,6 +120,7 @@ All lanes run from `ios/` with `bundle exec fastlane <lane>`. Credentials live i
 | `screenshots` | Captures App Store screenshots on a 6.7" simulator, frames them |
 | `beta` | Increments build number, builds, uploads to TestFlight |
 | `release` | Increments build number, builds, uploads metadata + screenshots + binary, submits for review |
+| `mac beta` | Builds the Mac app with its Logic plug-in, uploads to TestFlight (not yet run; see `notes/SHIPPING.md` section 8) |
 
 ### TestFlight changelog
 

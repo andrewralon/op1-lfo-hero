@@ -1481,6 +1481,104 @@ tick timing. At 400 BPM (6.25 ms a tick) single intervals read 6 or 7 ms, 416.7 
 ~0.5 s of ticks (`rawSpanSeconds`). That left ~0.1% wobble (386.9 / 387.7 at 387 BPM), which looked less steady
 than the smoothed readout, so `ClockEngine.antiJitter = true` again (2026-10-18). Raw mode is kept behind the flag.
 
+## MIDI clock from the plug-in (2026-12-01)
+
+**Decision: tempo is out of the plug-in for now.** The OP-1's `tempo` param (`.virtualTempo`) is
+left out of the plug-in's param lists (`LfoParamTable.leftOut`; state version 4 migrates saved
+slots by id). So is every other parameter the plug-in cannot drive, which were all TP-7 entries
+once shown as "(n/a)": direction, play and play/stop (`.transport`: in the app they go through
+`ClockEngine`, sending MIDI start/continue/stop, which Logic drops just like clock, and keeping
+the tape-direction state CC 18 needs) and record, rec seq, cue rec and loop (excluded from the
+app's LFO picker too, for safety or because they cannot be modulated). In the app, an LFO on tempo retunes the app's own MIDI clock, which the OP-1 follows. The
+plug-in has no clock of its own to retune, and giving it one is a feature of its own, with the
+complications below. Removed deliberately, not forgotten: this section is the starting point if
+it comes back.
+
+### Measured on this Mac (Logic Pro 13, MIDI FX plug-in → External Instrument → IAC Driver Bus 1)
+
+| route | what arrived |
+|---|---|
+| the plug-in's MIDI output, through Logic | CCs (13,347) and notes (3,456) arrive; **clock `0xF8` and start `0xFA`: 0**. Logic filters them from a MIDI FX plug-in's output |
+| the same plug-in outside Logic (an out-of-process test host counting its output) | 36.0 ticks/s = 90.0 bpm, 1 start, 198 CCs: the kernel emits correct clock; it is Logic that drops it |
+| the plug-in's **own CoreMIDI client**, `MIDISend` straight to the destination | ~35.8–36.0 ticks/s (90 bpm) on the IAC bus, from inside the extension's normal App Sandbox, no extra entitlement |
+
+- Logic's tempo is read-only to a plug-in (`AUHostMusicalContextBlock` only reports it).
+- Not yet proven end to end: that the **OP-1** (in MIDI sync mode) follows clock sent this way.
+  It follows the app's clock over the same USB port, so it very likely does. That is the first
+  test to run if this comes back: point the experiment below at "OP-1" and watch its metronome.
+- Not tested at all on the iPad plug-in. iOS may refuse MIDI from an extension.
+
+### How to build it, if it comes back
+
+- **Its own CoreMIDI connection**, not the host's MIDI out. Find the device by name as the app
+  does (OP-1 / TX-6 / TP-7), with a manual pick in the panel: the plug-in cannot see which port
+  Logic's External Instrument uses.
+- **Timing.** No CoreMIDI on the render thread (`@_noLocks`). The render thread works out each
+  tick's time from the host timeline and hands it to a sender thread through a lock-free ring.
+  The sender sends each tick with a **CoreMIDI timestamp a little in the future**, so macOS
+  delivers it on time. The experiment used a plain `DispatchSourceTimer`, hence 35.8 rather than 36.
+- **Transport:** start/stop/continue and song position as Logic plays and stops.
+- **User setup:** Logic's own clock to that device off (or it gets two clocks), the device in
+  MIDI sync, and only **one** instance sending clock to a device: an explicit per-instance "send
+  clock to device" switch, off by default.
+- **Trade-off:** a tempo LFO makes the device drift against Logic's timeline on purpose, so the
+  OP-1's tape no longer lines up with Logic's bars. Say so in the panel.
+- **Params:** adding tempo (or a TP-7 transport entry) back shifts every param index after it:
+  bump the state version and migrate, as `LfoStateMigration.param(fromVersion:…)` did for the
+  removal. The TP-7's direction, play and play/stop would need the same direct connection plus
+  the plug-in's own transport state (start vs continue, tape direction, the CC 18 resync).
+- Commercial plug-ins sell exactly this capability, e.g. omniCLOCK (rapidflow.shop), which clocks
+  hardware from a DAW, Logic included. How they route it was not checked: the page was rate-limited.
+
+### The experiment (removed, kept here)
+
+Added to `OP1LFOHeroAudioUnit.swift` under `#if DEBUG`, started from `allocateRenderResources`;
+`log stream --predicate 'category == "experiment"'` shows what it found, and
+`tools/midi/clockrate` on the destination measures the rate.
+
+```swift
+import CoreMIDI
+import os
+
+final class DirectClockExperiment: @unchecked Sendable {
+    static let shared = DirectClockExperiment()
+    private let log = Logger(subsystem: "com.andrewralon.op1-lfo-hero", category: "experiment")
+    private var client = MIDIClientRef()
+    private var port = MIDIPortRef()
+    private var timer: DispatchSourceTimer?
+
+    func start() {
+        guard timer == nil else { return }
+        let c = MIDIClientCreateWithBlock("op1 lfo hero clock" as CFString, &client) { _ in }
+        let p = MIDIOutputPortCreate(client, "clock" as CFString, &port)
+        var dest = MIDIEndpointRef()
+        for i in 0..<MIDIGetNumberOfDestinations() {
+            let d = MIDIGetDestination(i)
+            var cf: Unmanaged<CFString>?
+            MIDIObjectGetStringProperty(d, kMIDIPropertyDisplayName, &cf)
+            if ((cf?.takeRetainedValue() as String?) ?? "").contains("IAC Driver Bus 1") { dest = d }
+        }
+        guard c == noErr, p == noErr, dest != 0 else { return }
+        let t = DispatchSource.makeTimerSource(flags: .strict, queue: .global(qos: .userInteractive))
+        var sent = 0
+        let port = self.port
+        t.schedule(deadline: .now(), repeating: 60.0 / (90 * 24), leeway: .nanoseconds(0))   // 90 bpm
+        t.setEventHandler { [log] in
+            var list = MIDIPacketList()
+            let pkt = MIDIPacketListInit(&list)
+            var byte: UInt8 = 0xF8
+            _ = MIDIPacketListAdd(&list, MemoryLayout<MIDIPacketList>.size, pkt, 0, 1, &byte)
+            let r = MIDISend(port, dest, &list)
+            sent += 1
+            if sent == 1 || sent % 360 == 0 { log.notice("sent \(sent) status=\(r)") }
+            if sent >= 15 * 36 { t.cancel() }   // 15 s
+        }
+        timer = t
+        t.resume()
+    }
+}
+```
+
 ## Open questions — answer on hardware
 
 - [ ] Do the pinned FX-bus channels (ch 8/9) actually land?

@@ -1,3 +1,5 @@
+require "shellwords"
+
 default_platform(:ios)
 
 platform :ios do
@@ -64,7 +66,7 @@ platform :ios do
     # build 20 that went out without a matching commit or tag). An xcarg
     # override touches no file, so there's nothing to fall out of sync.
     next_build = latest_testflight_build_number(
-      version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj")
+      version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero")
     ) + 1
 
     build_app(
@@ -180,7 +182,7 @@ platform :ios do
     # increment_build_number(xcodeproj:), so the build number can't drift
     # out of sync with what's actually on App Store Connect.
     next_build = latest_testflight_build_number(
-      version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj")
+      version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero")
     ) + 1
 
     build_app(
@@ -199,5 +201,61 @@ platform :ios do
       force: true,
       precheck_include_in_app_purchases: false
     )
+  end
+end
+
+# The Mac app ("op1 lfo hero", a container for the Audio Unit). It shares the iOS app's App Store
+# record (universal purchase: same bundle ID), but has its own version, its own build numbers and
+# its own TestFlight builds, so it gets its own lanes: `fastlane mac beta`.
+#
+# Signing is automatic, as in the Mac targets (CODE_SIGN_STYLE = Automatic): xcodebuild fetches the
+# Mac App Store certificates and profiles itself, using the same App Store Connect key, so match
+# stays iOS-only.
+#
+# NOT YET RUN. Written without a Mac; check the first build by hand.
+platform :mac do
+  before_all do
+    app_store_connect_api_key(
+      key_id: ENV["APP_STORE_CONNECT_KEY_ID"],
+      issuer_id: ENV["APP_STORE_CONNECT_ISSUER_ID"],
+      key_filepath: ENV["APP_STORE_CONNECT_KEY_PATH"],
+      duration: 1200,
+      in_house: false
+    )
+  end
+
+  desc "Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<build> (not yet run)"
+  lane :beta do
+    # Mac build numbers are a separate sequence from the iOS ones; same xcarg override as the iOS
+    # lanes, so nothing in the project file can drift.
+    next_build = latest_testflight_build_number(
+      platform: "osx",
+      version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "OP1LFOHeroMac"),
+      initial_build_number: 0
+    ) + 1
+
+    signing = [
+      "-allowProvisioningUpdates",
+      "-authenticationKeyPath", ENV["APP_STORE_CONNECT_KEY_PATH"],
+      "-authenticationKeyID", ENV["APP_STORE_CONNECT_KEY_ID"],
+      "-authenticationKeyIssuerID", ENV["APP_STORE_CONNECT_ISSUER_ID"]
+    ].map(&:to_s).shelljoin
+
+    build_mac_app(
+      project: "op1-lfo-hero.xcodeproj",
+      scheme: "op1-lfo-hero-mac",
+      export_method: "app-store",
+      export_options: { signingStyle: "automatic" },
+      # CURRENT_PROJECT_VERSION reaches the app and the extension alike, and the App Store
+      # requires the two to match.
+      xcargs: "CURRENT_PROJECT_VERSION=#{next_build} #{signing}",
+      export_xcargs: signing
+    )
+    upload_to_testflight(
+      app_platform: "osx",
+      skip_waiting_for_build_processing: true
+    )
+    add_git_tag(tag: "mac-beta/#{next_build}")
+    push_git_tags
   end
 end
