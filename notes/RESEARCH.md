@@ -1271,6 +1271,10 @@ the identical code path worked right after. **If a previously-working CC suddenl
 and everything about the setup checks out, reboot the device before suspecting the tooling or the
 MIDI mode setting** — this is a real, if rare, device-side hang, not a MIDI protocol fact.
 
+**Update 2026-12-04:** not rare under load. A steady stream of CC 7 at 26-40 messages a second freezes the
+TP-7 within seconds to two minutes, from any sender (the App Store app on an iPhone included). See
+`TP7_MIDI_FREEZE.md`.
+
 ### TP-7 record (CC 14) — arms, does not record
 
 `CC 14 = 127` puts the TP-7 into **record-armed**: red light blinking, display showing 0

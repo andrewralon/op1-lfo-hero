@@ -30,6 +30,7 @@ Each file is self-contained — no package, no dependencies beyond CoreMIDI.
 | `cc18map` | yes | maps CC 18 across transport states — parked vs playing, the +708 null, the bend curve; `raw <b0> <b1> <b2>` sends one arbitrary message through the same proven connection, for quick one-off diagnostics |
 | `looptest` | yes | walks CC 17 (loop) through set-in/set-out/resend-while-active/release, with pauses to read the display |
 | `fakedevice` | no | what does an **app** send? A virtual port named like a device (default "OP-1 loopback test", which the app takes for an OP-1); reports clock bpm, transport and CCs. No hardware needed |
+| `ccflood` | yes | a steady stream of track 1 volume (CC 7) at N messages a second: reproduces the TP-7 freeze (`notes/TP7_MIDI_FREEZE.md`) |
 | `sweep` | yes | slowly sweeps pitch bend or one CC across chosen channels (`1`, `1,3`, `1-4`, `all`), announcing each, so you can hear which channel a device answers to; always recentres, even on Ctrl-C |
 
 \* `anymidi ... kick` sends a single `0xFB` partway through, to test whether transmission only
