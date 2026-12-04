@@ -360,6 +360,11 @@ extension OP1LFOHeroAudioUnit: LfoPanelSource {
         return host.renders > 0 && !host.hasMidiOut ? "no midi out" : nil
     }
 
+    #if os(iOS)
+    /// The iPad plug-in sends through its host, so its steps differ from the Mac's.
+    var setupGuide: LfoSetupGuide { .logicIPad }
+    #endif
+
     /// As the host's own preset menu does, so the host shows the preset's name too.
     func applyPreset(_ index: Int) {
         guard presets.indices.contains(index) else { return }

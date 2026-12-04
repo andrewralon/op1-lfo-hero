@@ -96,6 +96,22 @@ struct LfoSetupGuide {
     ], note: "the **external instrument** must stay on the track even though it sends nothing: without an instrument, logic does not run the plug-in")
 }
 
+extension LfoSetupGuide {
+    // Logic Pro for iPad, from Apple's guide ("Add, replace, reorder and remove plug-ins", "External Instrument"),
+    // 2026-12-04; not yet checked on the iPad itself (B2 in notes/PLANS.md). The iPad plug-in sends through its host
+    // (`LfoMidiOut.sendsDirectly` is false on iOS), so here the External Instrument is what reaches the device: its MIDI
+    // destination is the device, not none as on the Mac.
+    static let logicIPad = LfoSetupGuide(host: "logic pro for ipad", steps: [
+        "connect your device via **usb-c**: op-1 field, tx-6 or tp-7",
+        "create a **software instrument** track and open the **plug-ins** area",
+        "tap the **instrument** slot and choose **utility → external instrument**",
+        "in the external instrument, set **midi destination** to your device (**op-1**, **tx-6** or **tp-7**)",
+        "tap **add midi fx** and choose **op1\u{00A0}lfo\u{00A0}hero** under **audio units**",   // the name never splits
+        "pick your device in the plug-in's **device** menu (or leave it on **auto**)",
+        "edit lfos in the plug-in and press **play** to send to your device",
+    ], note: "the **external instrument** carries the plug-in's midi to your device: set its **midi destination** to the device, and keep it on the track")
+}
+
 struct LfoPanelStatus: Equatable {
     /// Shown first and brighter (a host with no transport). nil otherwise.
     var alert: String?
