@@ -103,12 +103,12 @@ extension LfoSetupGuide {
     // destination is the device, not none as on the Mac.
     static let logicIPad = LfoSetupGuide(host: "logic pro for ipad", steps: [
         "connect your device via **usb-c**: op-1 field, tx-6 or tp-7",
-        "create a **software instrument** track and open the **plug-ins** area",
-        "tap the **instrument** slot and choose **utility → external instrument**",
-        "in the external instrument, set **midi destination** to your device (**op-1**, **tx-6** or **tp-7**)",
+        "add a **midi** track (a software instrument track), then tap the **plug-ins** button in the middle of the bar at the bottom",
+        "touch and hold the instrument's name, tap **replace**, then choose **utility → external instrument** (no instrument yet: tap **add instrument**)",
+        "tap **external instrument** to open it, and set **midi destination** to your device (**op-1**, **tx-6** or **tp-7**)",
         "tap **add midi fx** and choose **op1\u{00A0}lfo\u{00A0}hero** under **audio units**",   // the name never splits
-        "pick your device in the plug-in's **device** menu (or leave it on **auto**)",
-        "edit lfos in the plug-in and press **play** to send to your device",
+        "tap **op1\u{00A0}lfo\u{00A0}hero** to open it; pick your device in its **device** menu (or leave it on **auto**)",
+        "press **play** to send to your device (or set **when stopped** to **free-run**)",
     ], note: "the **external instrument** carries the plug-in's midi to your device: set its **midi destination** to the device, and keep it on the track")
 }
 
@@ -364,21 +364,39 @@ struct PanelMetrics {
     var w: CGFloat { size.width }
     var h: CGFloat { size.height }
 
-    // Tier 1: zones.
-    var pad: CGFloat { w * 0.014 }
-    var gap: CGFloat { w * 0.009 }
-    var headerH: CGFloat { h * 0.075 }
-    var waveH: CGFloat { h * 0.30 }
-    var footerH: CGFloat { h * 0.06 }
-    var listW: CGFloat { w * 0.43 }
+    /// The short, wide layout: the waveform beside the slots instead of above them. For an area much wider than
+    /// 780×460, such as Logic Pro for iPad's plug-in area at its default height (about 1194×270), where the stacked
+    /// layout's text would shrink to a few points and still not fit.
+    let wide: Bool
 
-    /// The panel's height scaled as if it kept the 780×460 proportions: the tighter of its two
-    /// dimensions decides. Text and controls scale with this, never with `h` alone, so a window
-    /// taller than those proportions cannot grow the text past the columns, which scale with `w`.
-    var u: CGFloat {
+    /// The scale of text and controls: the panel's height, as if it kept the 780×460 proportions. Stacked, the
+    /// tighter of the two dimensions decides, so a window taller than those proportions cannot grow the text past
+    /// the columns. Wide, the height decides, as far as the width leaves room for the waveform.
+    let u: CGFloat
+
+    init(size: CGSize) {
+        self.size = size
         let design = LfoPanelView.preferredSize
-        return min(w / design.width, h / design.height) * design.height
+        let stacked = min(size.width / design.width, size.height / design.height) * design.height
+        let beside = min(size.height * 1.38, size.width * 0.42)
+        wide = beside > stacked * 1.15
+        u = wide ? beside : stacked
     }
+
+    /// The 780×460 width at this scale: padding, gaps and inner spacing scale with it, so a panel wider than those
+    /// proportions keeps the design's vertical proportions too (and fits its height). Wide, the list and the editor
+    /// take their widths from it as well, and the waveform takes what is left.
+    private var cw: CGFloat { u * LfoPanelView.preferredSize.width / LfoPanelView.preferredSize.height }
+
+    // Tier 1: zones.
+    var pad: CGFloat { cw * 0.014 }
+    var gap: CGFloat { cw * 0.009 }
+    var headerH: CGFloat { wide ? fieldH : h * 0.075 }
+    var waveH: CGFloat { h * 0.30 }
+    var footerH: CGFloat { wide ? fieldH : h * 0.06 }
+    var listW: CGFloat { (wide ? cw : w) * 0.43 }
+    /// The slot editor's width in the wide layout (stacked, it takes the rest of the row).
+    var editorW: CGFloat { cw * 0.53 }
 
     // Tier 2: content.
     var title: CGFloat { u * 0.038 }
@@ -388,10 +406,10 @@ struct PanelMetrics {
     var dot: CGFloat { u * 0.022 }
     /// The height of every boxed control (menus, chips), and the side of a track button.
     var fieldH: CGFloat { font * 1.25 + innerPad * 2 }
-    var meaningW: CGFloat { w * 0.085 }
+    var meaningW: CGFloat { cw * 0.085 }
     /// A number box (fixed bpm, center, depth): three digits.
     var valueBoxW: CGFloat { font * 2.6 }
-    var innerPad: CGFloat { w * 0.006 }
+    var innerPad: CGFloat { cw * 0.006 }
     var waveStroke: CGFloat { u * 0.006 }
     var waveStrokeSelected: CGFloat { u * 0.01 }
     var waveInset: CGFloat { 0.08 }          // fraction of the waveform height kept clear
@@ -428,15 +446,27 @@ struct LfoPanelView: View {
             VStack(spacing: m.gap) {
                 PanelHeader(model: model)
                     .frame(height: m.headerH)
-                LiveWaveform(model: model)
-                    .frame(height: m.waveH)
-                HStack(alignment: .top, spacing: m.gap) {
-                    SlotList(model: model)
-                        .frame(width: m.listW)
-                    SlotEditor(model: model)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                if m.wide {
+                    HStack(alignment: .top, spacing: m.gap) {
+                        SlotList(model: model)
+                            .frame(width: m.listW)
+                        SlotEditor(model: model)
+                            .frame(width: m.editorW, alignment: .topLeading)
+                        LiveWaveform(model: model)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                } else {
+                    LiveWaveform(model: model)
+                        .frame(height: m.waveH)
+                    HStack(alignment: .top, spacing: m.gap) {
+                        SlotList(model: model)
+                            .frame(width: m.listW)
+                        SlotEditor(model: model)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
                 PanelFooter(model: model)
                     .frame(height: m.footerH)
             }
@@ -508,7 +538,7 @@ private struct SetupButton: View {
     }
 }
 
-/// The setup steps over the whole panel; a click anywhere closes it (nothing in it is interactive).
+/// The setup steps over the whole panel; a click (tap) anywhere closes it (nothing in it is interactive).
 private struct SetupOverlay: View {
     @ObservedObject var model: LfoPanelModel
     @Environment(\.panelMetrics) private var m
@@ -519,7 +549,7 @@ private struct SetupOverlay: View {
             HStack {
                 Text("in \(guide.host):").font(.system(size: m.title, weight: .semibold))
                 Spacer()
-                Text("click anywhere to close").font(.system(size: m.small)).foregroundStyle(labelColor)
+                Text("\(GestureWord.tap) anywhere to close").font(.system(size: m.small)).foregroundStyle(labelColor)
             }
             ForEach(Array(guide.steps.enumerated()), id: \.offset) { i, step in
                 // The number hangs in its own column so wrapped lines line up with the text.
