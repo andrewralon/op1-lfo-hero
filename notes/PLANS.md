@@ -596,7 +596,7 @@ the SwiftUI views. What needs Mac work:
 # op1 lfo hero in Ableton Live
 
 > 🟡 **Researched and tested 2026-12-02; decision pending.** Branch for the experiment:
-> `feature/ableton-vst3-experiment`, in the worktree `~/Repos/op1-lfo-hero-vst3`. Nothing here
+> `feature/ableton-live-vst3` (first `feature/ableton-vst3-experiment`), in the worktree `~/Repos/op1-lfo-hero-vst3`; the plug-in is in `ios/VST3/`. Nothing here
 > changes the shipped Audio Unit or the frozen codes in CLAUDE.md.
 
 ## Finding: the Audio Unit cannot run in Live

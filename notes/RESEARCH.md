@@ -1582,7 +1582,7 @@ final class DirectClockExperiment: @unchecked Sendable {
 ## Ableton Live: MIDI out of a VST3 plug-in (2026-12-02 / 2026-12-03)
 
 Measured in Live 12.2.7 (Suite) on macOS, with a throwaway JUCE 8.0.6 VST3 instrument
-(`tools/vst3-probe/`, on `feature/ableton-vst3-experiment`) and `tools/midi/anymidi` /
+(`tools/vst3-probe/`, on `feature/ableton-live-vst3`) and `tools/midi/anymidi` /
 `miditimes` as receivers. The plan and decision are in `PLANS.md` ("op1 lfo hero in Ableton Live",
 E1-E8); this section is the evidence.
 
