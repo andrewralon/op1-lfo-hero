@@ -1,5 +1,6 @@
 import CoreMIDI
 import Foundation
+import os
 
 // The plug-in's own MIDI out, for the Audio Unit (Logic) and the VST3 (Ableton Live) alike: one set of rules for
 // finding the device's port, sending to it and telling the app a plug-in is sending.
@@ -20,8 +21,10 @@ struct LfoMidiSender {
     /// (an aligned UInt32: a racy read sees the old or the new value, either of which is fine).
     let dest: UnsafeMutablePointer<MIDIEndpointRef>
     /// [0] host time of the last send, [1] host time the host was last seen playing, [2] messages sent,
-    /// [3] the device the render thread last sent for.
+    /// [3] the device the render thread last sent for, [4] how far the host's time was from now on the last buffer
+    /// (signed ticks, as bits), [5] buffers whose host time was replaced by now, [6] buffers.
     let stats: UnsafeMutablePointer<UInt64>
+    static let statCount = 8
     let port: MIDIPortRef
     fileprivate let packets: UnsafeMutableRawPointer
     fileprivate static let packetBytes = 65_536
@@ -30,6 +33,21 @@ struct LfoMidiSender {
     /// `LfoParamAddress.deviceCount`, copied: the render path may only call code in this file (`@_noLocks` refuses
     /// another file's statics in a Debug build).
     let devices: Int
+
+    /// Render thread: the host time to send this buffer at. The host's own (`given`, when it says it is valid) unless
+    /// it is more than 10 s from `now`: a host time that far off is not the buffer's (a pre-rendering host is ahead
+    /// by milliseconds, not seconds), and taking it would schedule every message out of reach. Records how far off
+    /// it was, for the log.
+    @_noLocks
+    func hostTime(_ given: UInt64, valid: Bool, now: UInt64) -> UInt64 {
+        stats[6] &+= 1
+        guard valid else { stats[4] = 0; stats[5] &+= 1; return now }
+        let lead = Int64(bitPattern: given &- now)
+        stats[4] = UInt64(bitPattern: lead)
+        let limit = Int64(10.0e9 * ticksPerNs)
+        if lead > limit || lead < -limit { stats[5] &+= 1; return now }
+        return given
+    }
 
     /// Render thread. Sends `out[0..<count]` to `device`'s port, each message at the host time of its own sample:
     /// `hostTime` is the host time of sample `bufferStart`. Messages are in time order (as `LfoRenderCore.out` is).
@@ -113,8 +131,8 @@ final class LfoMidiOut {
         }
         let dest = UnsafeMutablePointer<MIDIEndpointRef>.allocate(capacity: LfoParamAddress.deviceCount)
         dest.initialize(repeating: 0, count: LfoParamAddress.deviceCount)
-        let stats = UnsafeMutablePointer<UInt64>.allocate(capacity: 4)
-        stats.initialize(repeating: 0, count: 4)
+        let stats = UnsafeMutablePointer<UInt64>.allocate(capacity: LfoMidiSender.statCount)
+        stats.initialize(repeating: 0, count: LfoMidiSender.statCount)
         let packets = UnsafeMutableRawPointer.allocate(byteCount: LfoMidiSender.packetBytes, alignment: 8)
         sender = LfoMidiSender(dest: dest, stats: stats, port: port, packets: packets,
                                ticksPerNs: Double(timebase.denom) / Double(timebase.numer),
@@ -192,6 +210,22 @@ final class LfoMidiOut {
     private func tick() {
         scan()
         postPresence()
+        logHostTime()
+    }
+
+    private static let log = Logger(subsystem: "com.andrewralon.op1-lfo-hero", category: "midi out")
+    private var logged = (buffers: UInt64(0), replaced: UInt64(0), at: Date.distantPast)   // on `queue`
+
+    /// Every 5 s while rendering: how far the host's time is from now, and how often it was replaced. Hosts differ in
+    /// what they put there, and a wrong one makes messages arrive late or never (`log stream --predicate
+    /// 'subsystem == "com.andrewralon.op1-lfo-hero"'`).
+    private func logHostTime() {
+        let s = sender.stats
+        let buffers = s[6], replaced = s[5]
+        guard buffers != logged.buffers, Date().timeIntervalSince(logged.at) >= 5 else { return }
+        let leadMs = Double(Int64(bitPattern: s[4])) / sender.ticksPerNs / 1.0e6
+        Self.log.notice("host time \(leadMs, format: .fixed(precision: 2)) ms from now; replaced \(replaced - self.logged.replaced) of \(buffers - self.logged.buffers) buffers; \(s[2]) messages sent")
+        logged = (buffers, replaced, Date())
     }
 
     /// Finds each device's destination again: unplugged and replugged, or switched on after the host started.
