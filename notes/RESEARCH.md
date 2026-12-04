@@ -1583,6 +1583,32 @@ final class DirectClockExperiment: @unchecked Sendable {
 }
 ```
 
+## The plug-in's port list: which thread makes the MIDI client (2026-12-04)
+
+In Logic the plug-in never saw a MIDI port that appeared after it loaded: a TP-7 plugged in later (or replugged
+after a power cycle) stayed "no tp-7 port found", and a virtual port made after Logic opened got nothing. With Logic
+closed, a test host loading the same plug-in saw a new port within 0.3 s. While Logic runs, every host on the Mac
+shares Logic's extension process, so the test hosts saw the stale list too.
+
+Why: CoreMIDI keeps a process's list of ports (`MIDIGetNumberOfDestinations` and friends) current through the run
+loop of the thread that made the process's **first** client. A port that appears later is listed only once that run
+loop has run. Logic's extension process keeps its main thread in AppKit's (ViewBridge's) event loop, and a client made
+from a dispatch queue or the main thread there never gets that run loop to run.
+
+Measured with a host whose main thread never runs its run loop, a virtual port made 2 s after start:
+
+| client made | sees the new port |
+|---|---|
+| from a queue, no notify proc (the old plug-in) | no |
+| `MIDIClientCreateWithBlock` | no |
+| from a queue, with a notify proc | no |
+| on a thread of its own that runs its run loop | **yes** |
+| the same, but after another client was made from a queue | no |
+
+So `LfoMidiClient` (in `LfoMidiOut.swift`) makes one client per process on a thread that only runs its run loop,
+before any other CoreMIDI call in that file. In a host that made its own client first (Live), the host's run loop
+keeps the list current; Live hot-plugs fine.
+
 ## Open questions — answer on hardware
 
 - [ ] Do the pinned FX-bus channels (ch 8/9) actually land?
