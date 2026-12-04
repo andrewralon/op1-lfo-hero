@@ -83,6 +83,60 @@ int main() {
     int pv = olfh_preset_values(1, pairs.data(), (int) pairs.size());
     CHECK(pv > 200, "a preset holds every address: %d", pv);
 
+    {   // No preset reaches the TX-6's or the TP-7's LFOs (blocks at 300 and 500): presets are the OP-1's.
+        bool clean = true;
+        for (int i = 0; i < pv; ++i) if (pairs[i * 2] >= 300) clean = false;
+        CHECK(clean, "presets leave the TX-6 and TP-7 sets alone");
+    }
+
+    // Per-device LFOs (state version 5): each device's block is its own, saved and restored with the rest.
+    {
+        const uint64_t op1 = 100, tx6 = 300, tp7 = 500;   // LfoParamAddress.blockBase
+        auto ccs = [&](OlfhHandle e, long long& clock, int blocks) {
+            int count = 0;
+            for (int b = 0; b < blocks; ++b, clock += FRAMES) {
+                olfh_render(e, clock, true, beatAt(clock), TEMPO, SR, FRAMES, 4, 1, 0, nullptr, 0);
+                for (int i = 0, c = olfh_out_count(e); i < c; ++i) { int64_t o[5]; olfh_out_get(e, i, o); if ((o[1] & 0xF0) == 0xB0) ++count; }
+            }
+            return count;
+        };
+        OlfhHandle d = olfh_create();
+        CHECK(olfh_get(d, tx6 + 0) == 0 && olfh_get(d, tp7 + 0) == 0, "a fresh TX-6 / TP-7 set starts off");
+        CHECK(olfh_get(d, tp7 + 5) == 49, "untouched TP-7 centre is 49: %g", olfh_get(d, tp7 + 5));
+        long long clock = 0;
+        olfh_set(d, 0, 2);
+        CHECK(ccs(d, clock, 200) == 0, "on the TP-7 with its set all off, nothing is sent");
+
+        // One TP-7 LFO, set while the OP-1 is in use: it must wait, then play once the TP-7 is selected.
+        olfh_set(d, 0, 0);
+        olfh_set(d, tp7 + 0, 1); olfh_set(d, tp7 + 5, 70); olfh_set(d, tp7 + 6, 10); olfh_set(d, tp7 + 4, 3);
+        CHECK(olfh_get(d, op1 + 5) == 84, "the OP-1's centre is untouched by a TP-7 edit: %g", olfh_get(d, op1 + 5));
+        olfh_set(d, 0, 2);
+        CHECK(ccs(d, clock, 200) > 0, "the TP-7's own LFO plays on the TP-7");
+
+        // Save, restore into a fresh engine: both sets come back.
+        int sz = olfh_state_save(d, "", 0, 2, nullptr, 0);
+        std::vector<uint8_t> st(sz); olfh_state_save(d, "", 0, 2, st.data(), sz);
+        std::vector<double> pr(2 * 512);
+        int m = olfh_state_values(st.data(), sz, pr.data(), (int) pr.size());
+        OlfhHandle r = olfh_create();
+        for (int i = 0; i < m; ++i) olfh_set(r, (uint64_t) pr[i * 2], (float) pr[i * 2 + 1]);
+        CHECK(olfh_get(r, tp7 + 0) == 1 && olfh_get(r, tp7 + 5) == 70, "the TP-7 set round-trips");
+        CHECK(olfh_get(r, op1 + 0) == 1 && olfh_get(r, op1 + 5) == 84, "the OP-1 set round-trips");
+        CHECK(olfh_get(r, tx6 + 0) == 0, "the TX-6 set round-trips (off)");
+        CHECK(olfh_get(r, 0) == 2, "the device round-trips: %g", olfh_get(r, 0));
+        olfh_destroy(r); olfh_destroy(d);
+
+        // A version 4 state (one shared set, a param per device at slot offsets 10/11) gives every device that set.
+        const char* v4 = "{\"op1lfohero.version\":4,\"op1lfohero.params\":{\"0\":2,"
+                         "\"100\":1,\"101\":3,\"105\":40,\"106\":12,\"102\":1,\"110\":7,\"111\":2}}";
+        m = olfh_state_values((const uint8_t*) v4, (int) std::strlen(v4), pr.data(), (int) pr.size());
+        auto at = [&](uint64_t a) { for (int i = 0; i < m; ++i) if (pr[i * 2] == (double) a) return pr[i * 2 + 1]; return -1.0; };
+        CHECK(at(tp7 + 0) == 1 && at(tp7 + 1) == 3 && at(tp7 + 5) == 40 && at(tp7 + 2) == 2, "v4: the TP-7 gets the shared set with its own param");
+        CHECK(at(tx6 + 0) == 1 && at(tx6 + 2) == 7, "v4: the TX-6 gets the shared set with its own param");
+        CHECK(at(op1 + 2) == 1 && at(op1 + 5) == 40, "v4: the OP-1 keeps its set");
+    }
+
     olfh_destroy(h); olfh_destroy(h2);
     std::printf(failures ? "\n%d FAILED\n" : "\nall checks passed\n", failures);
     return failures ? 1 : 0;
