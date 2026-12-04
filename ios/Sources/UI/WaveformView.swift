@@ -147,7 +147,8 @@ func lfoCurvePoints(wave: LfoWave, cycleBeats: Double, inverted: Bool, size: CGS
 
 /// Strokes `points` in one color, or in solid alternating segments when several tracks share the
 /// curve. Each segment starts at the last point of the previous one so there is never a break.
-/// `emphasis` draws the segments of one color at another width (the plug-in's selected LFO).
+/// `emphasis` draws every segment in the color at that index at another width (the plug-in's selected LFO; the
+/// color, not the index, so a line shared by several LFOs on one track is thick all along).
 func strokeStriped(_ ctx: inout GraphicsContext, points pts: [CGPoint], colors: [Color],
                            style: StrokeStyle, emphasis: (color: Int, lineWidth: CGFloat)? = nil) {
     guard pts.count > 1, let first = colors.first else { return }
@@ -169,7 +170,7 @@ func strokeStriped(_ ctx: inout GraphicsContext, points pts: [CGPoint], colors: 
             if i == start { path.move(to: pts[i]) } else { path.addLine(to: pts[i]) }
         }
         var segment = style
-        if let emphasis, ci % colors.count == emphasis.color { segment.lineWidth = emphasis.lineWidth }
+        if let emphasis, colors[ci % colors.count] == colors[emphasis.color] { segment.lineWidth = emphasis.lineWidth }
         ctx.stroke(path, with: .color(colors[ci % colors.count]), style: segment)
         ci += 1
         start = end   // overlap by 1 pt — prevents pixel-level gaps
