@@ -2,7 +2,7 @@
 # Builds the VST3, signs it (Developer ID, hardened runtime) and wraps it in a disk image.
 # Notarizes and staples only when it is given credentials; without them the image is signed but not
 # notarized. Either a notarytool keychain profile (xcrun notarytool store-credentials ...) or the App
-# Store Connect API key that fastlane already uses (ios/fastlane/.env: `set -a; source ../../ios/fastlane/.env`).
+# Store Connect API key that fastlane already uses (ios/fastlane/.env: `set -a; source ../fastlane/.env`, in a subshell).
 #
 #   SIGN_IDENTITY="Developer ID Application: ..."   default: the first one in the keychain
 #   NOTARY_PROFILE=<profile>                        or
@@ -10,7 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION=$(sed -n 's/^project(Op1LfoHero VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+# The apps' version (CMakeLists.txt reads the same number and stops if the targets disagree).
+VERSION=$(sed -n 's/.*MARKETING_VERSION = \([0-9.]*\);.*/\1/p' ../op1-lfo-hero.xcodeproj/project.pbxproj | sort -u | head -1)
 OUT=build/dist
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)}"
 [ -n "$IDENTITY" ] || { echo "no Developer ID Application identity: set SIGN_IDENTITY"; exit 1; }

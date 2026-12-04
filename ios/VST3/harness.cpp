@@ -1,4 +1,4 @@
-// Host-less checks of the C interface (olfh.h): parameters, events, notes, presets, state.
+// Host-less checks of the C interface (olfh.h): parameters, events, notes, presets, state, the device rule.
 // clang++ -std=c++17 harness.cpp build/libolfh.a -L/usr/lib/swift -Wl,-rpath,/usr/lib/swift -o build/harness
 #include "olfh.h"
 #include <cstdio>
@@ -19,12 +19,13 @@ int main() {
     char buf[256];
     olfh_desc_text(0, 0, 0, buf, sizeof buf);  CHECK(!std::strcmp(buf, "device"), "first id %s", buf);
     olfh_desc_text(0, 4, 2, buf, sizeof buf);  CHECK(!std::strcmp(buf, "tp7"), "device string 2 = %s", buf);
+    olfh_desc_text(0, 4, 3, buf, sizeof buf);  CHECK(!std::strcmp(buf, "auto"), "device string 3 = %s (new options go at the end)", buf);
     olfh_desc_text(5, 4, 0, buf, sizeof buf);  CHECK(!std::strncmp(buf, "\xC3\x97", 2), "ratio label starts with a multiplication sign: %s", buf);
-    CHECK(olfh_desc_address(0) == 0 && olfh_desc_string_count(0) == 3, "device descriptor");
+    CHECK(olfh_desc_address(0) == 0 && olfh_desc_string_count(0) == 4 && olfh_desc_default(0) == 3, "device descriptor: 4 choices, auto by default");
+    for (int i = 0; i < olfh_desc_count(); ++i)
+        CHECK(olfh_desc_address(i) != 8 && olfh_desc_address(i) != 9, "the engine-only addresses (device in use, devices found) are not published");
     CHECK(olfh_desc_unit(2) == 1 && olfh_desc_string_count(2) == 0, "fixed bpm is a bpm number");
     olfh_desc_text(223, 0, 0, buf, sizeof buf); CHECK(!std::strcmp(buf, "onStop"), "last id %s", buf);
-    CHECK(olfh_device_count() == 3 && olfh_device_token_count(0) >= 1, "devices");
-    olfh_device_token(0, 0, buf, sizeof buf);  CHECK(!std::strcmp(buf, "op-1"), "op-1 token %s", buf);
 
     // An LFO configured entirely through parameter events, then notes merged in time order.
     OlfhHandle h = olfh_create();
@@ -53,20 +54,46 @@ int main() {
     CHECK(ordered, "output is in time order");
     CHECK(olfh_get(h, s0 + 5) == 50 && olfh_get(h, s0 + 6) == 40, "parameter events reach the stored values");
 
-    // State: save, parse, and load into a fresh engine.
-    int need = olfh_state_save(h, "IAC Driver Bus 1", 1, 2, nullptr, 0);
-    std::vector<uint8_t> state(need);
-    CHECK(olfh_state_save(h, "IAC Driver Bus 1", 1, 2, state.data(), need) == need && need > 100, "state size %d", need);
-    std::vector<double> pairs(2 * 512);
+    // A parameter-only call (no frames), as VST3 hosts make to flush an edit: the change still lands.
+    {
+        int64_t one[4]; olfh_pack_param(one, s0 + 6, 33);
+        olfh_render(h, t, false, beatAt(t), TEMPO, SR, 0, 4, 1, 0, one, 1);
+        CHECK(olfh_get(h, s0 + 6) == 33, "a zero-frame render applies its parameters: %g", olfh_get(h, s0 + 6));
+        CHECK(olfh_out_count(h) == 0, "and sends nothing");
+        olfh_pack_param(one, s0 + 6, 40);
+        olfh_render(h, t, false, beatAt(t), TEMPO, SR, 0, 4, 1, 0, one, 1);
+    }
+
+    // State: save, parse, and load into a fresh engine. The device and the port are saved as chosen.
+    auto save = [](OlfhHandle e) {
+        std::vector<uint8_t> out((size_t) olfh_state_save(e, nullptr, 0));
+        CHECK(olfh_state_save(e, out.data(), (int32_t) out.size()) == (int32_t) out.size(), "state fits");
+        return out;
+    };
+    auto deviceIn = [](const std::vector<uint8_t>& st) {
+        std::vector<double> v(2 * 1024); int m = olfh_state_values(st.data(), (int) st.size(), v.data(), (int) v.size());
+        for (int i = 0; i < m; ++i) if (v[i * 2] == 0) return v[i * 2 + 1];
+        return -1.0;
+    };
+    char port[256];
+    olfh_midi_port_get(h, port, sizeof port); CHECK(port[0] == 0, "the port starts automatic: '%s'", port);
+    olfh_midi_port_set(h, "IAC Driver Bus 1");
+    olfh_set(h, 0, 3);   // auto
+    std::vector<uint8_t> state = save(h);
+    const int need = (int) state.size();
+    CHECK(need > 100, "state size %d", need);
+    std::vector<double> pairs(2 * 1024);
     int np = olfh_state_values(state.data(), need, pairs.data(), (int) pairs.size());
-    char port[256]; olfh_state_port(state.data(), need, port, sizeof port);
+    olfh_state_port(state.data(), need, port, sizeof port);
     CHECK(!std::strcmp(port, "IAC Driver Bus 1"), "the chosen port round-trips through the state: '%s'", port);
-    int need2 = olfh_state_save(h, "", -1, -1, nullptr, 0); std::vector<uint8_t> s2(need2); olfh_state_save(h, "", -1, -1, s2.data(), need2);
-    olfh_state_port(s2.data(), need2, port, sizeof port); CHECK(port[0] == 0, "no port saved when automatic");
-    CHECK(olfh_state_auto(state.data(), need) == 1, "the device-auto setting round-trips");
-    CHECK(olfh_state_auto(s2.data(), need2) == -1, "a state without it reports none (a state from before the setting)");
-    { std::vector<double> v2(2 * 512); int m = olfh_state_values(state.data(), need, v2.data(), (int) v2.size()); double dev = -1; for (int i = 0; i < m; ++i) if (v2[i * 2] == 0) dev = v2[i * 2 + 1]; CHECK(dev == 2, "the manual device is what is saved, not the engine's own: %g", dev); }
+    CHECK(std::strstr((const char*) state.data(), "\"op1lfohero.port\"") != nullptr, "the port is saved under the Audio Unit's key");
+    CHECK(std::strstr((const char*) state.data(), "\"op1lfohero.version\":6") != nullptr, "saved as version 6");
+    CHECK(deviceIn(state) == 3, "the device menu's choice is saved (auto): %g", deviceIn(state));
+    olfh_midi_port_set(h, "");
+    std::vector<uint8_t> s2 = save(h);
+    olfh_state_port(s2.data(), (int) s2.size(), port, sizeof port); CHECK(port[0] == 0, "no port saved when automatic");
     CHECK(np == 224, "state holds the 224 published parameters: %d", np);
+    for (int i = 0; i < np; ++i) CHECK(pairs[i * 2] != 8 && pairs[i * 2] != 9, "no engine-only address in a state");
     OlfhHandle h2 = olfh_create();
     for (int i = 0; i < np; ++i) olfh_set(h2, (uint64_t) pairs[i * 2], (float) pairs[i * 2 + 1]);
     CHECK(olfh_get(h2, s0 + 5) == 50 && olfh_get(h2, s0 + 1) == 1, "state restores into a fresh engine");
@@ -77,16 +104,59 @@ int main() {
     np = olfh_state_values((const uint8_t*) v1, (int) std::strlen(v1), pairs.data(), (int) pairs.size());
     CHECK(np >= 2, "v1 state parses (%d)", np);
 
+    // States saved before "auto" was a device choice (version 5 and older) kept it under a key of its own: the
+    // VST3's `olfh.deviceAuto`, the Audio Unit's `op1lfohero.deviceAuto`, and the VST3's port under `olfh.port`.
+    {
+        struct Case { const char* json; double device; const char* port; const char* what; };
+        const Case cases[] = {
+            { "{\"op1lfohero.version\":5,\"olfh.deviceAuto\":true,\"olfh.port\":\"tp-7\",\"op1lfohero.params\":{\"0\":2}}", 3, "tp-7", "VST3 v5, auto on" },
+            { "{\"op1lfohero.version\":5,\"olfh.deviceAuto\":false,\"op1lfohero.params\":{\"0\":2}}", 2, "", "VST3 v5, auto off" },
+            { "{\"op1lfohero.version\":5,\"op1lfohero.deviceAuto\":true,\"op1lfohero.params\":{\"0\":1}}", 3, "", "Audio Unit v5, auto on" },
+            { "{\"op1lfohero.version\":4,\"op1lfohero.params\":{\"0\":1}}", 1, "", "v4 (before auto): keeps its device" },
+            { "{\"op1lfohero.version\":6,\"op1lfohero.params\":{\"0\":3,\"8\":2,\"9\":7}}", 3, "", "v6 with engine-only addresses: dropped" },
+        };
+        for (const auto& c : cases) {
+            std::vector<uint8_t> b((const uint8_t*) c.json, (const uint8_t*) c.json + std::strlen(c.json));
+            CHECK(deviceIn(b) == c.device, "%s: device %g", c.what, deviceIn(b));
+            olfh_state_port(b.data(), (int) b.size(), port, sizeof port);
+            CHECK(!std::strcmp(port, c.port), "%s: port '%s'", c.what, port);
+            std::vector<double> v(2 * 1024); int m = olfh_state_values(b.data(), (int) b.size(), v.data(), (int) v.size());
+            for (int i = 0; i < m; ++i) CHECK(v[i * 2] != 8 && v[i * 2] != 9, "%s: no engine-only address", c.what);
+        }
+    }
+
+    // The device rule ("auto"), resolved by the engine from the devices the MIDI out found (address 9, a bit
+    // mask) into the device in use (address 8), as in the Audio Unit.
+    {
+        OlfhHandle d = olfh_create();
+        CHECK(olfh_get(d, 0) == 3, "a fresh instance is on auto: %g", olfh_get(d, 0));
+        olfh_set(d, 9, 4);   CHECK(olfh_get(d, 8) == 2, "auto, the TP-7 found: TP-7 in use (%g)", olfh_get(d, 8));
+        olfh_set(d, 9, 0);   CHECK(olfh_get(d, 8) == 2, "auto, the TP-7 unplugged: stays on the TP-7 (%g)", olfh_get(d, 8));
+        olfh_set(d, 9, 3);   CHECK(olfh_get(d, 8) == 0, "auto, the OP-1 and TX-6 found: the first (%g)", olfh_get(d, 8));
+        olfh_set(d, 9, 6);   CHECK(olfh_get(d, 8) == 1, "auto, the OP-1 gone: the TX-6 (%g)", olfh_get(d, 8));
+        olfh_set(d, 0, 0);   CHECK(olfh_get(d, 8) == 0, "by hand: the choice, whatever is found (%g)", olfh_get(d, 8));
+        // As the host sends it: a device change in a parameter event, during a render.
+        int64_t one[4]; olfh_pack_param(one, 0, 3);
+        olfh_render(d, 0, false, 0, TEMPO, SR, FRAMES, 4, 1, 0, one, 1);
+        CHECK(olfh_get(d, 8) == 1, "back on auto by an event: the TX-6 found (%g)", olfh_get(d, 8));
+        olfh_destroy(d);
+    }
+
     // Presets.
     CHECK(olfh_preset_count() == 3, "preset count");
     olfh_preset_name(1, buf, sizeof buf); CHECK(!std::strcmp(buf, "tremolo, all tracks"), "preset 1 = %s", buf);
     int pv = olfh_preset_values(1, pairs.data(), (int) pairs.size());
-    CHECK(pv > 200, "a preset holds every address: %d", pv);
+    CHECK(pv > 50, "a preset holds the OP-1's addresses: %d", pv);
 
-    {   // No preset reaches the TX-6's or the TP-7's LFOs (blocks at 300 and 500): presets are the OP-1's.
-        bool clean = true;
-        for (int i = 0; i < pv; ++i) if (pairs[i * 2] >= 300) clean = false;
-        CHECK(clean, "presets leave the TX-6 and TP-7 sets alone");
+    {   // No preset reaches the TX-6's or the TP-7's LFOs (blocks at 300 and 500): presets are the OP-1's. Nor the
+        // engine-only addresses. Each picks the OP-1 by hand.
+        bool clean = true, device = false;
+        for (int i = 0; i < pv; ++i) {
+            if (pairs[i * 2] >= 300 || pairs[i * 2] == 8 || pairs[i * 2] == 9) clean = false;
+            if (pairs[i * 2] == 0) device = pairs[i * 2 + 1] == 0;
+        }
+        CHECK(clean, "presets leave the TX-6 and TP-7 sets and the engine-only addresses alone");
+        CHECK(device, "a preset picks the OP-1");
     }
 
     // Per-device LFOs (state version 5): each device's block is its own, saved and restored with the rest.
@@ -115,10 +185,9 @@ int main() {
         CHECK(ccs(d, clock, 200) > 0, "the TP-7's own LFO plays on the TP-7");
 
         // Save, restore into a fresh engine: both sets come back.
-        int sz = olfh_state_save(d, "", 0, 2, nullptr, 0);
-        std::vector<uint8_t> st(sz); olfh_state_save(d, "", 0, 2, st.data(), sz);
-        std::vector<double> pr(2 * 512);
-        int m = olfh_state_values(st.data(), sz, pr.data(), (int) pr.size());
+        std::vector<uint8_t> st = save(d);
+        std::vector<double> pr(2 * 1024);
+        int m = olfh_state_values(st.data(), (int) st.size(), pr.data(), (int) pr.size());
         OlfhHandle r = olfh_create();
         for (int i = 0; i < m; ++i) olfh_set(r, (uint64_t) pr[i * 2], (float) pr[i * 2 + 1]);
         CHECK(olfh_get(r, tp7 + 0) == 1 && olfh_get(r, tp7 + 5) == 70, "the TP-7 set round-trips");

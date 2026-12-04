@@ -32,6 +32,8 @@
     <li><strong>turn the device's output <code>track</code> switch off</strong> in <code>settings → link, tempo &amp; midi</code>. the plug-in opens the device's midi port itself. if live writes to it too, the device hears both.</li>
     <li>click the <strong>wrench</strong> on the device's title bar to open the panel. it is the same panel as the logic pro plug-in.</li>
     <li>the <code>device</code> menu at the top left starts on <code>auto</code>: the plug-in drives whichever op-1 field, tx-6 or tp-7 is connected and shows it, as in <code>auto (op1)</code>. pick a device instead to fix it. the plug-in finds the midi port by name; unplug and replug the device and it is found again within a second.</li>
+    <li>the <code>midi port</code> menu at the bottom starts on <code>auto</code> too: each device's own port, found by its name. pick a port to send somewhere else, such as an <code>iac driver</code> bus. the choice is saved with the live set.</li>
+    <li><code>presets</code>, next to the device menu, loads a factory preset (for the op-1). the same presets are in live's own preset list.</li>
     <li>each device keeps its own eight lfos. switch device (or swap the device under <code>auto</code>) and its own set comes back; all of them are saved with the live set. a new tx-6 or tp-7 set starts with every lfo off.</li>
     <li>track buttons a parameter cannot use are dimmed. the tp-7's pitch bend, for example, runs on <code>m</code> only.</li>
     <li>press play. the lfos follow live's tempo and time signature. <code>lfo clock</code> chooses how: follow the project, a fixed tempo, or a multiple of it.</li>

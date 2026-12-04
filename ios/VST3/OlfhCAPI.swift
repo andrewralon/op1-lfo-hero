@@ -1,18 +1,23 @@
 import Foundation
 
-// The shipping engine behind a plain C interface, so a C++ VST3 shell can drive it without any
-// Audio Unit types (notes/PLANS.md, "The real plug-in: scope and plan", steps V0-V2). Compiled
-// together with the engine files by `build.sh`; nothing here is copied from them.
+// The shipping engine behind a plain C interface, so the C++ VST3 shell (Source/OlfhPlugin.cpp) can drive it
+// without any Audio Unit types. Compiled together with the engine files by `build.sh`; nothing here is copied from
+// them. The engine, its parameter list, its state, its device rule ("auto") and its MIDI out (`LfoMidiOut`) are
+// the Audio Unit's own, so the Logic and the Ableton Live plug-ins cannot drift apart.
 //
 // Everything is flat integers, doubles and byte buffers on purpose: no struct layout is shared
 // with C, so the two sides cannot disagree about padding.
 
 // MARK: - Instance
 
-/// A render core plus the buffer the host's events are unpacked into (fixed, never grown).
+/// A render core, the buffer the host's events are unpacked into (fixed, never grown), and the MIDI out. Plain
+/// pointers and values only, so the render path can read it without reference counting.
 struct OlfhInstance {
     let core: UnsafeMutablePointer<LfoRenderCore>
     let events: UnsafeMutablePointer<LfoInEvent>
+    let sender: LfoMidiSender
+    /// The `LfoMidiOut` that owns `sender`, retained here; released by `olfh_destroy`.
+    let midiOut: Unmanaged<LfoMidiOut>
 }
 
 public typealias OlfhHandle = UnsafeMutableRawPointer
@@ -28,14 +33,19 @@ public func olfh_create() -> OlfhHandle {
     core.initialize(to: LfoRenderCore())
     let events = UnsafeMutablePointer<LfoInEvent>.allocate(capacity: LfoRenderCore.inCapacity)
     events.initialize(repeating: LfoInEvent(), count: LfoRenderCore.inCapacity)
+    // The connected devices go to the engine, which resolves "auto" itself.
+    let midiOut = LfoMidiOut { mask in core.pointee.set(LfoParamAddress.foundDevices, Float(mask)) }
     let p = UnsafeMutablePointer<OlfhInstance>.allocate(capacity: 1)
-    p.initialize(to: OlfhInstance(core: core, events: events))
+    p.initialize(to: OlfhInstance(core: core, events: events, sender: midiOut.sender,
+                                  midiOut: Unmanaged.passRetained(midiOut)))
     return UnsafeMutableRawPointer(p)
 }
 
 @_cdecl("olfh_destroy")
 public func olfh_destroy(_ h: OlfhHandle) {
     let p = instance(h)
+    let out = p.pointee.midiOut.takeRetainedValue()
+    out.stop()   // before the engine it reports to goes
     p.pointee.core.deinitialize(count: 1)
     p.pointee.core.deallocate()
     p.pointee.events.deallocate()
@@ -60,11 +70,13 @@ public func olfh_get(_ h: OlfhHandle, _ address: UInt64) -> Float {
 @_cdecl("olfh_event_capacity")
 public func olfh_event_capacity() -> Int32 { Int32(LfoRenderCore.inCapacity) }
 
-/// Render thread: one buffer. `packed` holds `count` events of four Int64s each, in time order:
+/// Render thread: one buffer. `frames` may be 0: a host's parameter-only call, whose parameter changes are applied
+/// all the same (VST3 hosts flush parameters that way). `packed` holds `count` events of four Int64s each, in time order:
 ///   [0] kind (0 parameter, 1 midi) | length << 8 | status << 16 | data1 << 24 | data2 << 32
 ///   [1] absolute sample time (midi)      [2] parameter address      [3] the parameter value's Float bits
 /// Afterwards `olfh_out_count` / `olfh_out_get` give the MIDI to send.
 @_cdecl("olfh_render")
+@_noLocks
 public func olfh_render(_ h: OlfhHandle, _ sampleTime: Int64, _ playing: Bool, _ beat: Double,
                         _ tempo: Double, _ sampleRate: Double, _ frames: Int32,
                         _ beatsPerBar: Double, _ meterBeat: Double, _ barStart: Double,
@@ -95,6 +107,18 @@ public func olfh_render(_ h: OlfhHandle, _ sampleTime: Int64, _ playing: Bool, _
     timing.barStart = barStart
     inst.core.pointee.hostHasTransport = true
     inst.core.pointee.render(sampleTime: sampleTime, timing: timing, inEvents: UnsafePointer(inst.events), count: n)
+}
+
+/// Render thread, after `olfh_render`: sends this buffer's MIDI to the port of the device in use, each message at
+/// its own moment. `hostTime` is the host time (mach ticks) of sample `bufferStart`.
+@_cdecl("olfh_midi_send")
+@_noLocks
+public func olfh_midi_send(_ h: OlfhHandle, _ bufferStart: Int64, _ sampleRate: Double, _ hostTime: UInt64,
+                           _ playing: Bool) {
+    let inst = instance(h).pointee
+    inst.sender.send(UnsafePointer(inst.core.pointee.out), count: inst.core.pointee.outCount,
+                     device: inst.core.pointee.activeDeviceIndex, bufferStart: bufferStart, sampleRate: sampleRate,
+                     hostTime: hostTime, playing: playing)
 }
 
 @_cdecl("olfh_out_count")
@@ -206,56 +230,61 @@ public func olfh_preset_values(_ i: Int32, _ out: UnsafeMutablePointer<Double>?,
     return Int32(n)
 }
 
+// MARK: - MIDI out
+
+private func midiOut(_ h: OlfhHandle) -> LfoMidiOut { instance(h).pointee.midiOut.takeUnretainedValue() }
+
+/// Starts looking for the devices' ports (now, then once a second). Not from the render thread.
+@_cdecl("olfh_midi_start")
+public func olfh_midi_start(_ h: OlfhHandle) { midiOut(h).start() }
+
+@_cdecl("olfh_midi_stop")
+public func olfh_midi_stop(_ h: OlfhHandle) { midiOut(h).stop() }
+
+/// The chosen port ("" = each device's own, by name), as UTF-8.
+@_cdecl("olfh_midi_port_get")
+public func olfh_midi_port_get(_ h: OlfhHandle, _ buf: UnsafeMutablePointer<CChar>?, _ cap: Int32) -> Int32 {
+    copyUTF8(midiOut(h).portChoice, buf, cap)
+}
+
+@_cdecl("olfh_midi_port_set")
+public func olfh_midi_port_set(_ h: OlfhHandle, _ name: UnsafePointer<CChar>?) {
+    midiOut(h).portChoice = name.map { String(cString: $0) } ?? ""
+}
+
 // MARK: - Saved state
 
-/// The state as bytes: the same content as the Audio Unit's `fullState` (`op1lfohero.version` and
-/// `op1lfohero.params` by address), as JSON, so a state means the same in either, plus the shell's own keys:
-/// `olfh.port` (the MIDI port this instance was told to use; empty = pick it by the device's name) and
-/// `olfh.deviceAuto` (whether the device follows whichever one is connected; `autoDevice` < 0 omits it).
-/// `manualDevice` ≥ 0 saves that device instead of the engine's current one: under "auto" the engine's device
-/// is the detected one, and what should be restored is the last one chosen by hand.
-/// Returns the number of bytes (more than `cap` means it did not fit and nothing was written).
+/// The state as bytes: the Audio Unit's `fullState` content as JSON (`op1lfohero.version`, `op1lfohero.params` by
+/// address, `op1lfohero.port`), so a state means the same in either plug-in. Returns the number of bytes (more than
+/// `cap` means it did not fit and nothing was written).
 @_cdecl("olfh_state_save")
-public func olfh_state_save(_ h: OlfhHandle, _ port: UnsafePointer<CChar>?, _ autoDevice: Int32, _ manualDevice: Int32,
-                            _ buf: UnsafeMutablePointer<UInt8>?, _ cap: Int32) -> Int32 {
+public func olfh_state_save(_ h: OlfhHandle, _ buf: UnsafeMutablePointer<UInt8>?, _ cap: Int32) -> Int32 {
     let core = instance(h).pointee.core
     var params: [String: NSNumber] = [:]
     for d in LfoParamDescriptors.all { params[String(d.address)] = NSNumber(value: core.pointee.value(d.address)) }
-    if manualDevice >= 0 { params[String(LfoParamAddress.device)] = NSNumber(value: manualDevice) }
-    var state: [String: Any] = ["op1lfohero.version": LfoStateMigration.currentVersion, "op1lfohero.params": params]
-    if let port, port.pointee != 0 { state["olfh.port"] = String(cString: port) }
-    if autoDevice >= 0 { state["olfh.deviceAuto"] = autoDevice != 0 }
+    let state: [String: Any] = ["op1lfohero.version": LfoStateMigration.currentVersion, "op1lfohero.params": params,
+                                LfoStateMigration.portKey: midiOut(h).portChoice]
     guard let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) else { return 0 }
     if let buf = buf, data.count <= Int(cap) { data.copyBytes(to: buf, count: data.count) }
     return Int32(data.count)
 }
 
-/// The saved `olfh.deviceAuto`: 1 or 0, or −1 if the state has none (a state from before the setting existed:
-/// it keeps the device it saved).
-@_cdecl("olfh_state_auto")
-public func olfh_state_auto(_ bytes: UnsafePointer<UInt8>?, _ len: Int32) -> Int32 {
-    guard let bytes = bytes, len > 0,
-          let root = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: Int(len)))) as? [String: Any],
-          let on = root["olfh.deviceAuto"] as? Bool else { return -1 }
-    return on ? 1 : 0
+private func stateRoot(_ bytes: UnsafePointer<UInt8>?, _ len: Int32) -> [String: Any]? {
+    guard let bytes = bytes, len > 0 else { return nil }
+    return (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: Int(len)))) as? [String: Any]
 }
 
-/// The `olfh.port` of a saved state, as UTF-8 in `out`; returns its length (0 = none saved).
+/// The saved MIDI port choice (its earlier key, `olfh.port`, too), as UTF-8 in `out`; returns its length.
 @_cdecl("olfh_state_port")
 public func olfh_state_port(_ bytes: UnsafePointer<UInt8>?, _ len: Int32, _ out: UnsafeMutablePointer<CChar>?, _ cap: Int32) -> Int32 {
-    guard let bytes = bytes, len > 0,
-          let root = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: Int(len)))) as? [String: Any],
-          let port = root["olfh.port"] as? String else { return copyUTF8("", out, cap) }
-    return copyUTF8(port, out, cap)
+    copyUTF8(stateRoot(bytes, len).map(LfoStateMigration.port) ?? "", out, cap)
 }
 
 /// Parses a saved state into (address, value) pairs of doubles in `out`, migrated to the current
 /// layout; returns the number of pairs, or −1 if the bytes are not a state.
 @_cdecl("olfh_state_values")
 public func olfh_state_values(_ bytes: UnsafePointer<UInt8>?, _ len: Int32, _ out: UnsafeMutablePointer<Double>?, _ cap: Int32) -> Int32 {
-    guard let bytes = bytes, let out = out, len > 0 else { return -1 }
-    let data = Data(bytes: bytes, count: Int(len))
-    guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+    guard let out = out, let root = stateRoot(bytes, len),
           let params = root["op1lfohero.params"] as? [String: Any] else { return -1 }
     var values: [UInt64: Float] = [:]
     for (key, value) in params {
@@ -263,7 +292,7 @@ public func olfh_state_values(_ bytes: UnsafePointer<UInt8>?, _ len: Int32, _ ou
         values[address] = n.floatValue
     }
     let version = (root["op1lfohero.version"] as? NSNumber)?.intValue ?? 1
-    LfoStateMigration.migrate(&values, fromVersion: version)
+    LfoStateMigration.migrate(&values, fromVersion: version, deviceAuto: LfoStateMigration.legacyDeviceAuto(root))
     var n = 0
     for (address, value) in values.sorted(by: { $0.key < $1.key }) {
         if (n + 1) * 2 > Int(cap) { break }
@@ -272,43 +301,4 @@ public func olfh_state_values(_ bytes: UnsafePointer<UInt8>?, _ len: Int32, _ ou
         n += 1
     }
     return Int32(n)
-}
-
-// MARK: - Devices
-
-@_cdecl("olfh_device_count")
-public func olfh_device_count() -> Int32 { Int32(LfoParamTable.devices.count) }
-
-/// The k-th name fragment that identifies device `device`'s MIDI port (lowercase, as in its profile).
-@_cdecl("olfh_device_token")
-public func olfh_device_token(_ device: Int32, _ k: Int32, _ buf: UnsafeMutablePointer<CChar>?, _ cap: Int32) -> Int32 {
-    guard device >= 0, Int(device) < LfoParamTable.devices.count else { return copyUTF8("", buf, cap) }
-    let tokens = LfoParamTable.devices[Int(device)].nameTokens
-    return copyUTF8(k >= 0 && Int(k) < tokens.count ? tokens[Int(k)] : "", buf, cap)
-}
-
-@_cdecl("olfh_device_token_count")
-public func olfh_device_token_count(_ device: Int32) -> Int32 {
-    guard device >= 0, Int(device) < LfoParamTable.devices.count else { return 0 }
-    return Int32(LfoParamTable.devices[Int(device)].nameTokens.count)
-}
-
-// MARK: - Presence
-
-/// Tells the app a plug-in is sending to `device` (the Darwin notification the app's "plug-in is
-/// sending" warning listens for, `PluginPresence`). Never from the render thread: the shell calls it
-/// once a second from its own timer while it is sending.
-@_cdecl("olfh_presence_post")
-public func olfh_presence_post(_ device: Int32) {
-    guard device >= 0, Int(device) < LfoParamTable.devices.count else { return }
-    PluginPresence.post(device: LfoParamTable.devices[Int(device)].id)
-}
-
-// MARK: - Device auto
-
-/// The device to drive: by hand, or in "auto" the connected one (`LfoDeviceAuto.resolve`, shared with the
-/// Audio Unit). `foundMask` has bit d set when device d's port is found.
-@_cdecl("olfh_resolve_device")
-public func olfh_resolve_device(_ auto: Int32, _ foundMask: UInt32, _ manual: Int32) -> Int32 {
-    Int32(LfoDeviceAuto.resolve(auto: auto != 0, foundMask: foundMask, manual: Int(manual)))
 }

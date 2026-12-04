@@ -1,40 +1,48 @@
 // Host-less smoke test of the panel: attaches it to an off-screen window, lets the engine run so the
-// waveform moves, drives a few edits through the callbacks, and writes a PNG.
+// waveform moves, and writes a PNG. The MIDI out is started, so the device and port menus show what this Mac
+// really has connected.
 //   clang++ -std=c++17 -ObjC++ panel_smoke.mm build/libolfh.a -framework AppKit -framework SwiftUI \
 //       -L/usr/lib/swift -Wl,-rpath,/usr/lib/swift -o build/panel_smoke && build/panel_smoke out.png
+// Environment: DEVICE (0 op1, 1 tx6, 2 tp7, 3 auto), FOUND (a mask of the devices to pretend are connected,
+// instead of the real scan), PORT (a chosen port), PRESET (an index to apply), STOPPED.
 #import <AppKit/AppKit.h>
 #include "olfh.h"
 #include <cstdio>
+#include <cstdlib>
 
 static OlfhHandle engine;
-static int edits = 0, touches = 0, releases = 0;
 
+static OlfhHandle getEngine(void*) { return engine; }
 static float getV(void*, uint64_t a) { return olfh_get(engine, a); }
-static void setV(void*, uint64_t a, float v, int32_t ev) { olfh_set(engine, a, v); ++edits; if (ev == 1) ++touches; if (ev == 2) ++releases; }
-static int32_t detail(void*, char* buf, int32_t cap) { const char* d = getenv("DETAIL"); return (int32_t) snprintf(buf, (size_t) cap, "%s", d ? d : ""); }
-static int32_t ports(void*, char* buf, int32_t cap) { return (int32_t) snprintf(buf, (size_t) cap, "IAC Driver Bus 1\nOP-1\nAkai Network - DAW Control\nAkai Network - MIDI"); }
-static int32_t portGet(void*, char* buf, int32_t cap) { const char* p = getenv("PORT"); return (int32_t) snprintf(buf, (size_t) cap, "%s", p ? p : "OP-1"); }
-static void portSet(void*, const char* name) { std::printf("port chosen: '%s'\n", name); }
-static int32_t autoState(void*) { const char* a = getenv("AUTO"); return a ? atoi(a) : 0; }   // bit 0: auto on; the rest: 0 none seen, else 1 + device
-static void autoSet(void*, int32_t on) { std::printf("auto: %d\n", on); }
-static int32_t portAuto(void*) { const char* a = getenv("PORTAUTO"); return a ? atoi(a) : 0; }
+static void setV(void*, uint64_t a, float v, int32_t) { olfh_set(engine, a, v); }
+static void changed(void*) { std::printf("changed (the host would mark the project edited)\n"); }
+static void preset(void*, int32_t index)
+{
+    double pairs[2 * 1024];
+    const int n = olfh_preset_values(index, pairs, 2 * 1024);
+    for (int i = 0; i < n; ++i) olfh_set(engine, (uint64_t) pairs[i * 2], (float) pairs[i * 2 + 1]);
+}
 
 int main(int argc, char** argv)
 {
     @autoreleasepool {
         [NSApplication sharedApplication];
         engine = olfh_create();
-        if (const char* d = getenv("DEVICE")) olfh_set(engine, 0, (float) atoi(d));   // 0 op1, 1 tx6, 2 tp7
+        if (const char* p = getenv("PORT")) olfh_midi_port_set(engine, p);
+        if (getenv("FOUND") == nullptr) olfh_midi_start(engine);
+        else olfh_set(engine, 9, (float) atoi(getenv("FOUND")));
+        if (const char* d = getenv("DEVICE")) olfh_set(engine, 0, (float) atoi(d));
+        if (const char* p = getenv("PRESET")) preset(nullptr, atoi(p));
         const int w = olfh_panel_width(), h = olfh_panel_height();
         NSWindow* win = [[NSWindow alloc] initWithContentRect:NSMakeRect(-6000, 200, w, h)
                                                     styleMask:NSWindowStyleMaskBorderless
                                                       backing:NSBackingStoreBuffered defer:NO];
         [win setReleasedWhenClosed:NO];
-        void* panel = olfh_panel_create(engine, nullptr, getV, setV, detail, ports, portGet, portSet, autoState, autoSet, portAuto);
+        void* panel = olfh_panel_create(nullptr, getEngine, getV, setV, changed, preset);
         olfh_panel_attach(panel, (__bridge void*) win.contentView);
         [win orderFront:nil];
 
-        // Run the engine as a host would (120 bpm, playing) while the run loop draws.
+        // Run the engine as a host would (120 bpm, playing) while the run loop draws. Nothing is sent.
         long long t = 0;
         for (int i = 0; i < 90; ++i) {
             for (int b = 0; b < 4; ++b, t += 512)
@@ -48,7 +56,8 @@ int main(int argc, char** argv)
         NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
         const char* path = argc > 1 ? argv[1] : "panel.png";
         [png writeToFile:[NSString stringWithUTF8String:path] atomically:YES];
-        std::printf("wrote %s (%dx%d), %lu bytes; engine render events %d\n", path, w, h, (unsigned long) png.length, olfh_out_count(engine));
+        std::printf("wrote %s (%dx%d), %lu bytes; device in use %g, found %g\n", path, w, h, (unsigned long) png.length,
+                    olfh_get(engine, 8), olfh_get(engine, 9));
 
         olfh_panel_detach(panel);
         olfh_panel_destroy(panel);

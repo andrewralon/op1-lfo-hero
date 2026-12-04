@@ -177,9 +177,9 @@ where the functionality is:
 ## 9. Ableton Live plug-in (VST3)
 
 Not part of the App Store record: the Mac App Store cannot install into the plug-in folders, so this ships as a
-separate download (a notarized disk image). It carries **the same version number as the apps** (section 2): the
-`project(Op1LfoHero VERSION ...)` line in `tools/vst3-engine/CMakeLists.txt` and the class versions in
-`Source/OlfhPlugin.cpp`. `CLAUDE.md` ("Ableton Live plug-in") has the layout, the frozen items and the traps.
+separate download (a notarized disk image). It carries **the same version number as the apps** (section 2), with
+nothing to bump: `ios/VST3/CMakeLists.txt` reads `MARKETING_VERSION` from the Xcode project and stops if the targets
+disagree. `CLAUDE.md` ("Ableton Live plug-in") has the layout, the frozen items and the traps.
 
 ### Once, before the first release
 - [ ] Decide how it is released (`notes/PLANS.md` V7): free or paid, where the image is hosted and sold, the
@@ -191,8 +191,8 @@ separate download (a notarized disk image). It carries **the same version number
       Logic plug-in was re-checked after them) and then the plug-in branch.
 
 ### Every release
-- [ ] `cd tools/vst3-engine && ./package.sh` with the App Store Connect key loaded (`set -a; source
-      ../../ios/fastlane/.env; set +a`): it builds, runs Steinberg's validator (expect 47 passed), signs with
+- [ ] `cd ios/VST3 && (set -a; source ../fastlane/.env; set +a; ./package.sh)` (the App Store Connect key,
+      loaded in a subshell): it builds, runs Steinberg's validator (expect 47 passed), signs with
       Developer ID and the hardened runtime, makes the image, notarizes and staples it. The output line
       must say `source=Notarized Developer ID`.
 - [ ] Open the image on a clean user (or at least not the dev machine's linked copy): install, rescan in Live,
