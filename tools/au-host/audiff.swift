@@ -7,7 +7,7 @@ import CryptoKit
 //
 //   swiftc -O audiff.swift -o audiff && ./audiff out.txt
 //
-// It loads whichever build is registered (`pluginkit -mv -i com.andrewralon.op1-lfo-hero.mac.au`). What it
+// It loads whichever build is registered (`pluginkit -mv -i com.andrewralon.op1-lfo-hero.macau`). What it
 // records: the parameter tree (identifier, name, address, range, strings), every MIDI message the plug-in
 // sends while the host plays at 120 bpm with notes arriving and a parameter changed mid-run and a stop and
 // restart, and the parameter values after loading saved states of several versions.

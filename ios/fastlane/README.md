@@ -100,6 +100,14 @@ Full release: build + upload metadata + screenshots + submit for review
 
 ## Mac
 
+### mac certs
+
+```sh
+[bundle exec] fastlane mac certs
+```
+
+Create or fetch the Mac App Store certificates (Apple Distribution, Mac Installer Distribution) and profiles in match
+
 ### mac beta
 
 ```sh

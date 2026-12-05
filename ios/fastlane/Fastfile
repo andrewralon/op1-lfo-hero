@@ -248,6 +248,22 @@ platform :mac do
     )
   end
 
+  # Mac App Store signing comes from match, as on iOS: the API key may not use Apple's cloud-managed
+  # distribution certificates (export failed with "Cloud signing permission error"). The archive
+  # still signs automatically for development; the export re-signs with these.
+  MAC_IDS = ["com.andrewralon.op1-lfo-hero", "com.andrewralon.op1-lfo-hero.macau"]
+
+  desc "Create or fetch the Mac App Store certificates (Apple Distribution, Mac Installer Distribution) and profiles in match"
+  lane :certs do |options|
+    match(
+      type: "appstore",
+      platform: "macos",
+      app_identifier: MAC_IDS,
+      additional_cert_types: ["mac_installer_distribution"],
+      readonly: options[:readonly] || false
+    )
+  end
+
   desc "Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<version>-<build>"
   lane :beta do
     # Mac build numbers are a separate sequence from the iOS ones; same xcarg override as the iOS
@@ -265,11 +281,14 @@ platform :mac do
       "-authenticationKeyIssuerID", ENV["APP_STORE_CONNECT_ISSUER_ID"]
     ].map(&:to_s).shelljoin
 
+    certs(readonly: true)
+    profiles = MAC_IDS.to_h { |id| [id, "match AppStore #{id} macos"] }
+
     build_mac_app(
       project: "op1-lfo-hero.xcodeproj",
       scheme: "op1-lfo-hero-mac",
       export_method: "app-store",
-      export_options: { signingStyle: "automatic" },
+      export_options: { signingStyle: "manual", provisioningProfiles: profiles },
       # CURRENT_PROJECT_VERSION reaches the app and the extension alike, and the App Store
       # requires the two to match.
       # gym passes xcargs to the export too: export_xcargs with the same flags made xcodebuild

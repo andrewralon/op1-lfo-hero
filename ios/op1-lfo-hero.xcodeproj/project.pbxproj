@@ -1040,7 +1040,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.andrewralon.op1-lfo-hero.mac.au";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.andrewralon.op1-lfo-hero.macau";
 				PRODUCT_NAME = OP1LFOHeroAU;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -1168,7 +1168,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.andrewralon.op1-lfo-hero.mac.au";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.andrewralon.op1-lfo-hero.macau";
 				PRODUCT_NAME = OP1LFOHeroAU;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;

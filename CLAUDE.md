@@ -57,10 +57,11 @@ nothing goes through Logic. The history, decisions and test results are in
 | Target | Bundle ID | What it is |
 |---|---|---|
 | `OP1LFOHeroMac` | `com.andrewralon.op1-lfo-hero` | the Mac app: the iOS app's `Sources/` compiled for the Mac (1.2.0, in progress; `notes/PLANS.md` phase 8), plus the Logic steps and a panel preview in their own windows (Help menu); launching it registers the plug-in. **Same bundle ID as the iOS app on purpose** (universal purchase: one App Store record) |
-| `OP1LFOHeroMacAU` | `com.andrewralon.op1-lfo-hero.mac.au` | the macOS plug-in, embedded in `OP1LFOHeroMac` |
+| `OP1LFOHeroMacAU` | `com.andrewralon.op1-lfo-hero.macau` | the macOS plug-in, embedded in `OP1LFOHeroMac` |
 | `OP1LFOHeroAU` | `com.andrewralon.op1-lfo-hero.au` | the iOS plug-in, embedded in the iOS app (not yet tested on the iPad) |
 
-Scheme for the Mac: `op1-lfo-hero-mac`. Both plug-ins compile the same sources (`AUExtension/` plus
+An extension's bundle ID must be its app's plus **exactly one** part (App Store Connect rejected `….mac.au`,
+error 90347). Scheme for the Mac: `op1-lfo-hero-mac`. Both plug-ins compile the same sources (`AUExtension/` plus
 the shared engine and UI files listed in the target) and share `AUExtension/Info.plist`.
 
 ### Frozen at the first public release
@@ -168,7 +169,7 @@ auval -v aumi olfh Arln     # expect: AU VALIDATION SUCCEEDED
   its own folder, and the glob picks the first, often an old build. Ask `xcodebuild` for
   `BUILT_PRODUCTS_DIR`, as above.
 - `pluginkit -a <path>/OP1LFOHeroAU.appex` registers without launching; `pluginkit -mv -i
-  com.andrewralon.op1-lfo-hero.mac.au` lists what is registered. Keep **one** registered copy of the
+  com.andrewralon.op1-lfo-hero.macau` lists what is registered. Keep **one** registered copy of the
   codes on a Mac: remove an iOS ("Designed for iPad") copy or an older build with `pluginkit -r`.
 - **A host-level check beyond `auval`:** `tools/au-host/audiff.swift` hosts the registered plug-in the way a
   host does (tempo, transport, notes in, a parameter change, a stop and restart, saved states of every
