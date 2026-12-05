@@ -181,8 +181,11 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
 - [x] C3 🤖 App Store Connect: add the **macOS** platform to the record, version **1.2.0** (no
       submission; invisible until submitted). Can be done any time. Done 2026-12-02 (API): macOS
       1.2.0 "Prepare for Submission"; the iOS versions unchanged.
-- [ ] C4 🙋 Pricing and Availability: turn **off** "iPhone and iPad apps on Apple silicon Macs"
+- [x] C4 🙋 Pricing and Availability: turn **off** "iPhone and iPad apps on Apple silicon Macs"
       (a Mac must never get the iPad build: a second copy of the plug-in codes).
+      Done 2026-12-05. App Store Connect notes that once the macOS version is approved, the iOS
+      app is no longer offered to Mac users anyway; until then, new Mac customers cannot get 1.1.1
+      (existing installs stay).
 - [x] C5 🤖 Versions (done: 1.2.0 everywhere), "What's New" for both platforms, the macOS
       description and keywords, `docs/index.html` ("what's new in 1.2.0", the Mac), the support
       page for the Mac app, the reviewer notes (Help → "logic pro plug-in setup" / "logic pro plug-in preview"; with a

@@ -76,6 +76,7 @@ platform :ios do
       xcargs: "CURRENT_PROJECT_VERSION=#{next_build}"
     )
     commit_options = { merge_commit_filtering: "exclude_merges", pretty: "- %s" }
+    # since: a tag suffix, e.g. since:29 (beta/29) or since:1.2.0-2 (beta/1.2.0-2)
     commit_options[:between] = ["beta/#{options[:since]}", "HEAD"] if options[:since]
     commits = changelog_from_git_commits(commit_options).to_s
     # `notes:"..."` replaces the commit list (a release can be 100+ commits); TestFlight's
@@ -96,8 +97,9 @@ platform :ios do
         #{commits}
       NOTES
     )
+    # Build numbers start over with each version, so the tag carries both (beta/2 was a 1.0 build).
     add_git_tag(
-      tag: "beta/#{next_build}"
+      tag: "beta/#{get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero")}-#{next_build}"
     )
     push_git_tags
   end
@@ -247,7 +249,7 @@ platform :mac do
     )
   end
 
-  desc "Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<build> (not yet run)"
+  desc "Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<version>-<build>"
   lane :beta do
     # Mac build numbers are a separate sequence from the iOS ones; same xcarg override as the iOS
     # lanes, so nothing in the project file can drift.
@@ -278,7 +280,7 @@ platform :mac do
       app_platform: "osx",
       skip_waiting_for_build_processing: true
     )
-    add_git_tag(tag: "mac-beta/#{next_build}")
+    add_git_tag(tag: "mac-beta/#{get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "OP1LFOHeroMac")}-#{next_build}")
     push_git_tags
   end
 

@@ -137,8 +137,9 @@ ships the same version, even with no changes of its own. `CLAUDE.md` ("Audio Uni
       Done 2026-12-02 through the API (`Spaceship::ConnectAPI.post_app_store_version`, platform
       `MAC_OS`, `versionString` 1.2.0): it shows as "Prepare for Submission", invisible to customers
       until submitted, approved and released. (Spaceship's `App` has no `create_version!`.)
-- [ ] Pricing and Availability: turn off "iPhone and iPad apps on Apple silicon Macs", so a Mac
+- [x] Pricing and Availability: turn off "iPhone and iPad apps on Apple silicon Macs", so a Mac
       never gets the iPad build (a second copy of the same plug-in codes) next to the Mac one.
+      Done 2026-12-05.
 - [ ] Decide whether the iOS plug-in ships in the next iOS release. It is in the iOS app on this
       branch but untested on the iPad (`notes/PLANS.md` 2.7, 3.1, 3.3).
 
