@@ -1,1 +1,1 @@
-op-1,op1,tx-6,tx6,tp-7,tp7,teenage engineering,midi,lfo,automation,logic pro,auv3,plug-in,music
+op-1,op1,tx-6,tx6,tp-7,tp7,teenage engineering,midi,lfo,synth,automation,logic pro,auv3,plug-in

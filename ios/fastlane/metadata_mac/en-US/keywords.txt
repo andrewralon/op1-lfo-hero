@@ -1,1 +1,1 @@
-op-1,op1,tx-6,tx6,tp-7,tp7,teenage engineering,midi,lfo,logic pro,audio unit,midi fx,plug-in
+op-1,op1,tx-6,tx6,tp-7,tp7,teenage engineering,midi,lfo,synth,logic pro,audio unit,midi fx,plug-in
