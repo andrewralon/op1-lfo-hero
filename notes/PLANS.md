@@ -183,7 +183,7 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       1.2.0 "Prepare for Submission"; the iOS versions unchanged.
 - [ ] C4 🙋 Pricing and Availability: turn **off** "iPhone and iPad apps on Apple silicon Macs"
       (a Mac must never get the iPad build: a second copy of the plug-in codes).
-- [ ] C5 🤖 Versions (done: 1.2.0 everywhere), "What's New" for both platforms, the macOS
+- [x] C5 🤖 Versions (done: 1.2.0 everywhere), "What's New" for both platforms, the macOS
       description and keywords, `docs/index.html` ("what's new in 1.2.0", the Mac), the support
       page for the Mac app, the reviewer notes (Help → "logic pro plug-in setup" / "logic pro plug-in preview"; with a
       full Mac app, lead with the app).
@@ -191,9 +191,19 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       `ios/fastlane/metadata_mac/` (description, what's new, keywords, promo; reviewer notes in the
       gitignored `review_information/` of each), `docs/index.html` and `docs/support.html` (Logic on
       Mac and iPad, the TP-7 freeze as a known issue). Upload: `fastlane ios metadata` /
-      `fastlane mac metadata` (new lanes; no binary, no screenshots, no submission).
-- [ ] C6 🤖 Screenshots: iOS as usual (does the plug-in need one?), Mac 16:10: the app, and Logic
+      `fastlane mac metadata` (new lanes; no binary, no screenshots, no submission). Uploaded 2026-12-05, precheck clean on
+      both. The Mac version takes no "What's New" (Apple: first version on the platform); its
+      `release_notes.txt` is for 1.2.1.
+- [x] C6 🤖 Screenshots: iOS as usual (does the plug-in need one?), Mac 16:10: the app, and Logic
       with the plug-in open.
+      Done 2026-12-05 and uploaded (`fastlane ios upload_screenshots`, `fastlane mac
+      upload_screenshots`): iOS 3 x 6 from `capture_screenshots.sh`; the iPadOS 26 simulator draws
+      a window-resize grip in the bottom-right corner, painted out (only its grey pixels: the
+      status text runs under it). Mac: the six app shots from `capture_mac_screenshots.sh`, plus
+      `Mac-07_logic.png`: Logic's main window sized to 1280x800 by System Events, then the main and
+      plug-in windows captured by window id (`screencapture -o -l`, no focus needed; Logic will not
+      let a script move its plug-in window) and composited at their real positions; an empty dark
+      field in Logic's control bar filled with the bar's colour. No separate plug-in shot for iOS.
 - [ ] C7 🤖 `fastlane ios beta` and `fastlane mac beta` (Release builds; `auval` on the Release
       build first).
 - [ ] C8 🙋 TestFlight on both: the app on iPhone/iPad and Mac, the plug-in in Logic (Mac) and in
