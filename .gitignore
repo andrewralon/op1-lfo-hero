@@ -234,6 +234,9 @@ ios/fastlane/screenshots/
 
 # Build artifacts
 *.ipa
+*.pkg
+# the Mac app exported by `fastlane mac beta` (gym writes it into ios/)
+ios/*.app/
 *.dSYM.zip
 *.dSYM/
 
