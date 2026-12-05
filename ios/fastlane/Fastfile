@@ -237,7 +237,6 @@ end
 # Mac App Store certificates and profiles itself, using the same App Store Connect key, so match
 # stays iOS-only.
 #
-# NOT YET RUN. Written without a Mac; check the first build by hand.
 platform :mac do
   before_all do
     app_store_connect_api_key(
@@ -273,8 +272,9 @@ platform :mac do
       export_options: { signingStyle: "automatic" },
       # CURRENT_PROJECT_VERSION reaches the app and the extension alike, and the App Store
       # requires the two to match.
-      xcargs: "CURRENT_PROJECT_VERSION=#{next_build} #{signing}",
-      export_xcargs: signing
+      # gym passes xcargs to the export too: export_xcargs with the same flags made xcodebuild
+      # refuse ("-authenticationKeyPath may only be provided once").
+      xcargs: "CURRENT_PROJECT_VERSION=#{next_build} #{signing}"
     )
     upload_to_testflight(
       app_platform: "osx",

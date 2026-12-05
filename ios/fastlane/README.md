@@ -106,7 +106,7 @@ Full release: build + upload metadata + screenshots + submit for review
 [bundle exec] fastlane mac beta
 ```
 
-Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<build> (not yet run)
+Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<version>-<build>
 
 ### mac upload_screenshots
 
