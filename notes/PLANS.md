@@ -207,8 +207,13 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       plug-in windows captured by window id (`screencapture -o -l`, no focus needed; Logic will not
       let a script move its plug-in window) and composited at their real positions; an empty dark
       field in Logic's control bar filled with the bar's colour. No separate plug-in shot for iOS.
-- [ ] C7 🤖 `fastlane ios beta` and `fastlane mac beta` (Release builds; `auval` on the Release
+- [x] C7 🤖 `fastlane ios beta` and `fastlane mac beta` (Release builds; `auval` on the Release
       build first).
+      Done 2026-12-05: Release `auval` passed (universal build); TestFlight iOS 1.2.0 (2)
+      (`beta/1.2.0-2`) and Mac 1.2.0 (1) (`mac-beta/1.2.0-1`). The Mac lane's first runs found:
+      the signing flags passed twice to the export; the API key may not use cloud-managed
+      distribution certificates (now match: `fastlane mac certs`); the plug-in's ID `….mac.au`
+      rejected (90347), now `….macau`. Beta tags now carry the version (build numbers restart).
 - [ ] C8 🙋 TestFlight on both: the app on iPhone/iPad and Mac, the plug-in in Logic (Mac) and in
       B1's host (iPad). App Store signing is not the debug signing tested so far.
 - [ ] C9 🙋 Submit both 1.2.0 versions; then PR #6 to `main` (publishes `docs/`), tag `v1.2.0`.

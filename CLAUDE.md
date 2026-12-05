@@ -179,6 +179,11 @@ auval -v aumi olfh Arln     # expect: AU VALIDATION SUCCEEDED
 - **Re-run `auval` before believing a failure right after a rebuild.** The previous build's
   extension process can still answer (every parameter reads back 0, or "didn't find the
   component"); it passes on the next run.
+- **`auval` on a Release build:** build it with its own `-derivedDataPath`, then copy the app (`ditto`) to a folder
+  that is not under `/tmp` (e.g. `~/Library/Developer/Xcode/DerivedData/olfh-release-check/`) and open it once: an
+  app under `/private/tmp` is listed by `pluginkit` but never reaches `auval -a`. `pluginkit -mv` shows the copy in
+  use; old builds in other `DerivedData` folders (and an archive's `ArchiveIntermediates`) get registered again on
+  their own, so `pluginkit -r` until the one you want is listed, and put the dev build back afterwards.
 - **Logic must be restarted** to list a newly registered plug-in (or Plug-in Manager → Reset &
   Rescan Selection).
 - In Logic it goes in the **MIDI FX slot of a software instrument track** (external MIDI tracks have no MIDI FX
