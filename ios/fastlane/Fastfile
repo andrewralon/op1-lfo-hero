@@ -77,7 +77,11 @@ platform :ios do
     )
     commit_options = { merge_commit_filtering: "exclude_merges", pretty: "- %s" }
     commit_options[:between] = ["beta/#{options[:since]}", "HEAD"] if options[:since]
-    commits = changelog_from_git_commits(commit_options)
+    commits = changelog_from_git_commits(commit_options).to_s
+    # `notes:"..."` replaces the commit list (a release can be 100+ commits); TestFlight's
+    # "What to Test" takes at most 4000 characters, so a long list is cut.
+    commits = options[:notes] if options[:notes]
+    commits = commits[0, 3000] + "\n…" if commits.length > 3000
     upload_to_testflight(
       skip_waiting_for_build_processing: true,
       changelog: <<~NOTES
