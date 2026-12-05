@@ -1,0 +1,1 @@
+the full op1 lfo hero app on the mac, plus a logic pro plug-in. custom lfos for your op-1 field, tx-6 or tp-7 via midi, in time with your project.

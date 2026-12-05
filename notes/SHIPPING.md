@@ -162,9 +162,12 @@ ships the same version, even with no changes of its own. `CLAUDE.md` ("Audio Uni
 - [ ] Submit the Mac version in App Store Connect.
 - [ ] The site: say the app store listing covers the mac, in `docs/index.html`.
 
-### Reviewer notes (draft)
-App Review may reject a Mac app that looks like an installer for something else, so say plainly
-where the functionality is:
+### Reviewer notes
+The current ones are in `ios/fastlane/metadata_mac/review_information/notes.txt` (and the iOS ones
+in `metadata/review_information/notes.txt`), gitignored with the contact details; `fastlane mac
+metadata` uploads them. 1.2.0 leads with the full app. The first draft, for a Mac app that was only
+the plug-in's installer (App Review may reject a Mac app that looks like an installer for something
+else, so say plainly where the functionality is):
 
 > op1 lfo hero for Mac is an Audio Unit MIDI effect for Logic Pro. The app installs it and explains
 > how to use it. To see it without any hardware: open the app and click "preview the plug-in's

@@ -98,6 +98,17 @@ platform :ios do
     push_git_tags
   end
 
+  desc "Upload the iOS text (fastlane/metadata/: description, what's new, keywords, reviewer notes) to the version being prepared. No binary, no screenshots, no submission"
+  lane :metadata do
+    deliver(
+      app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero"),
+      skip_binary_upload: true,
+      skip_screenshots: true,
+      force: true,
+      precheck_include_in_app_purchases: false
+    )
+  end
+
   desc "Upload screenshots from fastlane/screenshots/ to App Store Connect (no capture)"
   lane :upload_screenshots do
     ENV["FASTLANE_ENABLE_BETA_DELIVER_SYNC_SCREENSHOTS"] = "1"
@@ -257,5 +268,22 @@ platform :mac do
     )
     add_git_tag(tag: "mac-beta/#{next_build}")
     push_git_tags
+  end
+
+  # The macOS version has its own description, what's new, keywords and reviewer notes (the name,
+  # subtitle and privacy URL are the record's, shared with iOS). They live in metadata_mac/; its
+  # review_information/ is gitignored, as the iOS one is (contact details).
+  desc "Upload the macOS text (fastlane/metadata_mac/) to the macOS version being prepared. No binary, no screenshots, no submission"
+  lane :metadata do
+    deliver(
+      platform: "osx",
+      app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "OP1LFOHeroMac"),
+      metadata_path: "./fastlane/metadata_mac",
+      skip_binary_upload: true,
+      skip_screenshots: true,
+      skip_app_version_update: true,
+      force: true,
+      precheck_include_in_app_purchases: false
+    )
   end
 end

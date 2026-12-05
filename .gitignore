@@ -242,6 +242,7 @@ ios/fastlane/screenshots/
 
 # App Store Connect review contact + demo credentials (downloaded by fastlane deliver) — never commit
 ios/fastlane/metadata/review_information/
+ios/fastlane/metadata_mac/review_information/
 
 # local release checklist, not for the repo
 notes/RELEASE_READINESS.md

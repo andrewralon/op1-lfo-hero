@@ -162,9 +162,16 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       **AUM** (Kymatica): about $20.99 once, hosts AUv3 MIDI effects with its own transport.
       Logic for iPad is the one the support page and reviewers will think of; AUM tests the
       "no host transport" path (`when stopped = free-run`).
-- [ ] B2 🙋 3.1 / 3.3 with Claude's click-by-click steps (checked against the host's current
+- [x] B2 🙋 3.1 / 3.3 with Claude's click-by-click steps (checked against the host's current
       guide first): the plug-in loads, the panel fits the iPad, the OP-1 moves, a saved project
       reopens, automation records. 2.7's iPad panel screenshots.
+      Done 2026-12-05 in Logic Pro for iPad (B1: Logic, the free month) on the iPad Pro with an
+      OP-1: loads, drives the OP-1, "?" steps, save and reopen. Found and fixed: the iOS extension
+      may send CoreMIDI to a USB device, so it sends directly as the Mac's does (External
+      Instrument destination none); a wide layout for Logic iPad's short strip (~1194x270).
+      Automation not re-tested on the iPad (same engine as the Mac, where it passed). A shrill
+      sound from the OP-1 was one damaged Logic track (gone on a new track). Left for later: the
+      panel takes seconds to redraw on open or resize (FEATURES.md, LOW).
 - [ ] B3 🤖 Fixes from B2; the iOS in-app help gets a "use it as a plug-in" entry (7.1).
 
 ### C. Release 1.2.0 (phase 7, `SHIPPING.md` sections 1-8)
@@ -180,6 +187,11 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       description and keywords, `docs/index.html` ("what's new in 1.2.0", the Mac), the support
       page for the Mac app, the reviewer notes (Help → "logic pro plug-in setup" / "logic pro plug-in preview"; with a
       full Mac app, lead with the app).
+      Drafted 2026-12-05: iOS text in `ios/fastlane/metadata/`, macOS text in
+      `ios/fastlane/metadata_mac/` (description, what's new, keywords, promo; reviewer notes in the
+      gitignored `review_information/` of each), `docs/index.html` and `docs/support.html` (Logic on
+      Mac and iPad, the TP-7 freeze as a known issue). Upload: `fastlane ios metadata` /
+      `fastlane mac metadata` (new lanes; no binary, no screenshots, no submission).
 - [ ] C6 🤖 Screenshots: iOS as usual (does the plug-in need one?), Mac 16:10: the app, and Logic
       with the plug-in open.
 - [ ] C7 🤖 `fastlane ios beta` and `fastlane mac beta` (Release builds; `auval` on the Release

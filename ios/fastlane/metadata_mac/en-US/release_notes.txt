@@ -1,0 +1,7 @@
+new in 1.2.0:
+· op1 lfo hero is on the mac! the full app, the same as on iPhone and iPad
+· plus a plug-in for logic pro: add it as a midi fx, and logic's tempo and transport drive your lfos
+· the plug-in sends straight to your op-1 field, tx-6 or tp-7 over usb-c, and finds the device itself
+· each device keeps its own lfos, saved with your logic project, plus factory presets to start from
+· setup steps and a preview of the plug-in are in the help menu
+· one purchase covers iPhone, iPad and mac
