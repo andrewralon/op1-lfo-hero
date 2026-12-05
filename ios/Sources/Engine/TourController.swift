@@ -102,6 +102,13 @@ final class TourController: ObservableObject {
             return
         case .deferred, .notStarted:
             currentStep = steps.first
+            // `--uitest-tour --uitest-tour-step <n>`: start at step n (1-based), for screenshots
+            // of a step without clicking through to it.
+            let args = CommandLine.arguments
+            if let i = args.firstIndex(of: "--uitest-tour-step"), i + 1 < args.count,
+               let n = Int(args[i + 1]), steps.indices.contains(n - 1) {
+                currentStep = steps[n - 1]
+            }
         }
     }
 

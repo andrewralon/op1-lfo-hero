@@ -1,0 +1,17 @@
+op1 lfo hero (vst3) for ableton live on the mac
+
+install
+  1. drag "op1 lfo hero.vst3" onto the "vst3 folder" shortcut next to it (it asks for your password).
+     or copy it to ~/Library/Audio/Plug-Ins/VST3 yourself.
+  2. in live: settings > plug-ins, turn on "use vst3 plug-in system folders", then press rescan.
+  3. plug-ins browser > op1 lfo hero. drop it on a midi track.
+
+use
+  - press play. the lfos follow live's tempo and time signature.
+  - open the plug-in window with the wrench on the device's title bar.
+  - in live's settings > link, tempo & midi, turn the device's output "track" switch OFF for your
+    op-1 / tx-6 / tp-7, so live and the plug-in do not both write to it.
+  - to automate a control: click "configure" (the hand) on the device, then touch the control in the
+    plug-in window. it then appears in the track's automation list.
+
+requirements: macos 14 or later, live 12 (vst3). the plug-in is for apple silicon and intel macs.

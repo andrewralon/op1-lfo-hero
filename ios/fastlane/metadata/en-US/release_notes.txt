@@ -1,3 +1,11 @@
+new in 1.2.0:
+· now a plug-in for logic pro for ipad! add op1 lfo hero as a midi fx, and logic's tempo and transport drive your lfos
+· the plug-in sends straight to your op-1 field, tx-6 or tp-7 over usb-c, and finds the device itself
+· each device keeps its own lfos, saved with your logic project, plus factory presets to start from
+· now on the mac too, as the full app and a logic pro plug-in. one purchase covers both
+· a warning when the plug-in and the app drive the same device at once
+· a clearer disconnect button
+
 new in 1.1.1:
 · new op-1 field parameters: record level, eq low/mid/high, sustain and pitch bend
 · new curves: slope and hold for one-shot lfos

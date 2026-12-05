@@ -76,8 +76,13 @@ platform :ios do
       xcargs: "CURRENT_PROJECT_VERSION=#{next_build}"
     )
     commit_options = { merge_commit_filtering: "exclude_merges", pretty: "- %s" }
+    # since: a tag suffix, e.g. since:29 (beta/29) or since:1.2.0-2 (beta/1.2.0-2)
     commit_options[:between] = ["beta/#{options[:since]}", "HEAD"] if options[:since]
-    commits = changelog_from_git_commits(commit_options)
+    commits = changelog_from_git_commits(commit_options).to_s
+    # `notes:"..."` replaces the commit list (a release can be 100+ commits); TestFlight's
+    # "What to Test" takes at most 4000 characters, so a long list is cut.
+    commits = options[:notes] if options[:notes]
+    commits = commits[0, 3000] + "\n…" if commits.length > 3000
     upload_to_testflight(
       skip_waiting_for_build_processing: true,
       changelog: <<~NOTES
@@ -92,16 +97,32 @@ platform :ios do
         #{commits}
       NOTES
     )
+    # Build numbers start over with each version, so the tag carries both (beta/2 was a 1.0 build).
     add_git_tag(
-      tag: "beta/#{next_build}"
+      tag: "beta/#{get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero")}-#{next_build}"
     )
     push_git_tags
+  end
+
+  desc "Upload the iOS text (fastlane/metadata/: description, what's new, keywords, reviewer notes) to the version being prepared. No binary, no screenshots, no submission"
+  lane :metadata do
+    deliver(
+      app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero"),
+      skip_binary_upload: true,
+      skip_screenshots: true,
+      force: true,
+      precheck_include_in_app_purchases: false
+    )
   end
 
   desc "Upload screenshots from fastlane/screenshots/ to App Store Connect (no capture)"
   lane :upload_screenshots do
     ENV["FASTLANE_ENABLE_BETA_DELIVER_SYNC_SCREENSHOTS"] = "1"
     deliver(
+      # Without app_version, deliver guesses one (it took 1.1.1 from a stale .ipa) and tries to rename
+      # the version being prepared to it.
+      app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero"),
+      skip_app_version_update: true,
       skip_metadata: true,
       skip_binary_upload: true,
       sync_screenshots: true,
@@ -116,6 +137,8 @@ platform :ios do
     ENV["FASTLANE_ENABLE_BETA_DELIVER_SYNC_SCREENSHOTS"] = "1"
     begin
       deliver(
+        app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero"),
+        skip_app_version_update: true,
         skip_metadata: true,
         skip_binary_upload: true,
         sync_screenshots: true,
@@ -145,6 +168,8 @@ platform :ios do
   lane :previews do |options|
     begin
       deliver(
+        app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero"),
+        skip_app_version_update: true,
         skip_metadata: true,
         skip_screenshots: true,
         skip_binary_upload: true,
@@ -212,7 +237,6 @@ end
 # Mac App Store certificates and profiles itself, using the same App Store Connect key, so match
 # stays iOS-only.
 #
-# NOT YET RUN. Written without a Mac; check the first build by hand.
 platform :mac do
   before_all do
     app_store_connect_api_key(
@@ -224,7 +248,23 @@ platform :mac do
     )
   end
 
-  desc "Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<build> (not yet run)"
+  # Mac App Store signing comes from match, as on iOS: the API key may not use Apple's cloud-managed
+  # distribution certificates (export failed with "Cloud signing permission error"). The archive
+  # still signs automatically for development; the export re-signs with these.
+  MAC_IDS = ["com.andrewralon.op1-lfo-hero", "com.andrewralon.op1-lfo-hero.macau"]
+
+  desc "Create or fetch the Mac App Store certificates (Apple Distribution, Mac Installer Distribution) and profiles in match"
+  lane :certs do |options|
+    match(
+      type: "appstore",
+      platform: "macos",
+      app_identifier: MAC_IDS,
+      additional_cert_types: ["mac_installer_distribution"],
+      readonly: options[:readonly] || false
+    )
+  end
+
+  desc "Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<version>-<build>"
   lane :beta do
     # Mac build numbers are a separate sequence from the iOS ones; same xcarg override as the iOS
     # lanes, so nothing in the project file can drift.
@@ -241,21 +281,62 @@ platform :mac do
       "-authenticationKeyIssuerID", ENV["APP_STORE_CONNECT_ISSUER_ID"]
     ].map(&:to_s).shelljoin
 
+    certs(readonly: true)
+    profiles = MAC_IDS.to_h { |id| [id, "match AppStore #{id} macos"] }
+
     build_mac_app(
       project: "op1-lfo-hero.xcodeproj",
       scheme: "op1-lfo-hero-mac",
       export_method: "app-store",
-      export_options: { signingStyle: "automatic" },
+      export_options: { signingStyle: "manual", provisioningProfiles: profiles },
       # CURRENT_PROJECT_VERSION reaches the app and the extension alike, and the App Store
       # requires the two to match.
-      xcargs: "CURRENT_PROJECT_VERSION=#{next_build} #{signing}",
-      export_xcargs: signing
+      # gym passes xcargs to the export too: export_xcargs with the same flags made xcodebuild
+      # refuse ("-authenticationKeyPath may only be provided once").
+      xcargs: "CURRENT_PROJECT_VERSION=#{next_build} #{signing}"
     )
     upload_to_testflight(
       app_platform: "osx",
       skip_waiting_for_build_processing: true
     )
-    add_git_tag(tag: "mac-beta/#{next_build}")
+    add_git_tag(tag: "mac-beta/#{get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "OP1LFOHeroMac")}-#{next_build}")
     push_git_tags
+  end
+
+  desc "Upload the Mac screenshots (fastlane/screenshots_mac/, from capture_mac_screenshots.sh) to the macOS version, replacing what is there"
+  lane :upload_screenshots do
+    ENV["FASTLANE_ENABLE_BETA_DELIVER_SYNC_SCREENSHOTS"] = "1"
+    deliver(
+      platform: "osx",
+      app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "OP1LFOHeroMac"),
+      screenshots_path: "./fastlane/screenshots_mac",
+      app_previews_path: "./fastlane/app_previews_mac",
+      skip_metadata: true,
+      skip_binary_upload: true,
+      skip_app_version_update: true,
+      sync_screenshots: true,
+      overwrite_screenshots: true,
+      force: true,
+      precheck_include_in_app_purchases: false
+    )
+  end
+
+  # The macOS version has its own description, what's new, keywords and reviewer notes (the name,
+  # subtitle and privacy URL are the record's, shared with iOS). They live in metadata_mac/; its
+  # review_information/ is gitignored, as the iOS one is (contact details).
+  desc "Upload the macOS text (fastlane/metadata_mac/) to the macOS version being prepared. No binary, no screenshots, no submission"
+  lane :metadata do
+    deliver(
+      platform: "osx",
+      app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "OP1LFOHeroMac"),
+      metadata_path: "./fastlane/metadata_mac",
+      # The Deliverfile's previews are the iOS ones: an empty folder, so none go to the Mac version.
+      app_previews_path: "./fastlane/app_previews_mac",
+      skip_binary_upload: true,
+      skip_screenshots: true,
+      skip_app_version_update: true,
+      force: true,
+      precheck_include_in_app_purchases: false
+    )
   end
 end

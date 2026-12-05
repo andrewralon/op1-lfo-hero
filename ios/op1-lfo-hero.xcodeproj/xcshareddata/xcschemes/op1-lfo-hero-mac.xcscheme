@@ -37,6 +37,16 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "6359C90AF5E2481DD16A733E"
+               BuildableName = "op1-lfo-heroMacTests.xctest"
+               BlueprintName = "op1-lfo-heroMacTests"
+               ReferencedContainer = "container:op1-lfo-hero.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

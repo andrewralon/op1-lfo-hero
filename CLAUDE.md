@@ -18,6 +18,7 @@ Auto-detected from the MIDI endpoint name, with a manual override in settings. S
 |---|---|---|
 | `ios/` | SwiftUI iOS app | **Main deliverable** — active development |
 | `ios/AUExtension/`, `ios/MacApp/` | The same LFOs as an Audio Unit MIDI effect for Logic Pro (macOS, plus iOS) | Shipped inside the iOS app's App Store record; see "Audio Unit plug-in" below |
+| `ios/VST3/` | The same LFOs as a **VST3 for Ableton Live** (macOS): the shipping Swift engine and panel behind a C interface in a C++ shell | Built, validated, tried in Live 12.2.7 on an OP-1, signed and notarized as a disk image; **not released**. See "Ableton Live plug-in" below |
 | `src/` | PyQt6 desktop app (macOS/Windows/Linux) | Reference — original implementation, not actively extended |
 | `src/web/` | Mobile remote-control web UI, served by `src/server.py` over local WiFi | Companion to the Python app, not standalone |
 
@@ -36,8 +37,9 @@ Build new features in `ios/` first. Treat `src/` as a reference for protocol/alg
   - `DeviceProfile.swift` — the device abstraction: `ParamSpec`, `ChannelRule`, `ValueEncoding`, `TransportMap`, `DeviceCapabilities`, `DeviceRegistry`
   - `DeviceProfiles.swift` — the OP-1 / TX-6 / TP-7 profile literals (all CC numbers live here and nowhere else)
   - `LfoKernel.swift` — the real-time LFO kernel and render core used by the Audio Unit (and its parity tests); the app itself still runs `AutomationEngine`
-  - `LfoParamNames.swift` — the plug-in's parameter names, value strings and factory presets
-- `UI/` — SwiftUI views, one file per major control: `TrackStripView`, `PanKnobView`, `VolumeFaderView`, `TransportView`, `LFOPanelView`, `WaveformView`, `SplashScreenView`, plus `Theme.swift` for shared colors/styles
+    - `LfoRenderCore.render` has two entry points over one body: `events:` takes the Audio Unit's `AURenderEvent` list (converted into a fixed buffer of `LfoInEvent`s), `inEvents:count:` takes `LfoInEvent`s directly, for a host that is not an Audio Unit (the planned Ableton VST3, `notes/PLANS.md`). `LfoRenderCoreNeutralEventsTests` pins the two to identical output.
+  - `LfoParamNames.swift` — the plug-in's parameter names, value strings and factory presets; `LfoParamDescriptors.all` is the **one list of the 224 published parameters** (identifier, name, address, range, strings, group), which the Audio Unit's tree is built from and the VST3 shell reads; `LfoStateMigration.migrate` is the one state upgrade path
+- `UI/` — SwiftUI views, one file per major control: `TrackStripView`, `PanKnobView`, `VolumeFaderView`, `TransportView`, `LFOPanelView`, `WaveformView`, `SplashScreenView`, plus `Theme.swift` for shared colors/styles, `AppRootView` (the window's root, shared by the iOS and Mac apps) and `Platform.swift` (the few UIKit/AppKit names, under one name for both; put new iOS-only calls behind it or `#if os(iOS)`, since the Mac app compiles these files too)
 - `ios/UITests/` — XCUITest target
 
 Build/run: open `ios/op1-lfo-hero.xcodeproj` in Xcode, select a simulator or device, Cmd+R.
@@ -45,17 +47,21 @@ Build/run: open `ios/op1-lfo-hero.xcodeproj` in Xcode, select a simulator or dev
 ## Audio Unit plug-in (`ios/AUExtension/`, `ios/MacApp/`)
 
 op1 lfo hero also runs as an **AUv3 MIDI effect** (`aumi`): the host's transport and tempo drive
-the LFOs, and the generated CCs go out of the host to the device (in Logic, through an External
-Instrument on the same channel strip). The history, decisions and test results are in
+the LFOs. **On the Mac the plug-in sends to the device's MIDI port itself** (`LfoMidiOut`, shared with the
+Ableton Live VST3): it finds the OP-1 / TX-6 / TP-7 by name, follows whichever is plugged in ("auto"), and needs no
+External Instrument routing, which no plug-in can change. **The iPad plug-in does the same** (measured in Logic Pro
+for iPad, 2026-12-04: an iOS extension may send CoreMIDI to a USB device); Logic's MIDI-out light stays dark, because
+nothing goes through Logic. The history, decisions and test results are in
 `notes/PLANS.md` ("op1 lfo hero as an Audio Unit").
 
 | Target | Bundle ID | What it is |
 |---|---|---|
-| `OP1LFOHeroMac` | `com.andrewralon.op1-lfo-hero` | macOS container app: registers the plug-in, shows the Logic steps and a panel preview. **Same bundle ID as the iOS app on purpose** (universal purchase: one App Store record) |
-| `OP1LFOHeroMacAU` | `com.andrewralon.op1-lfo-hero.mac.au` | the macOS plug-in, embedded in `OP1LFOHeroMac` |
+| `OP1LFOHeroMac` | `com.andrewralon.op1-lfo-hero` | the Mac app: the iOS app's `Sources/` compiled for the Mac (1.2.0, in progress; `notes/PLANS.md` phase 8), plus the Logic steps and a panel preview in their own windows (Help menu); launching it registers the plug-in. **Same bundle ID as the iOS app on purpose** (universal purchase: one App Store record) |
+| `OP1LFOHeroMacAU` | `com.andrewralon.op1-lfo-hero.macau` | the macOS plug-in, embedded in `OP1LFOHeroMac` |
 | `OP1LFOHeroAU` | `com.andrewralon.op1-lfo-hero.au` | the iOS plug-in, embedded in the iOS app (not yet tested on the iPad) |
 
-Scheme for the Mac: `op1-lfo-hero-mac`. Both plug-ins compile the same sources (`AUExtension/` plus
+An extension's bundle ID must be its app's plus **exactly one** part (App Store Connect rejected `….mac.au`,
+error 90347). Scheme for the Mac: `op1-lfo-hero-mac`. Both plug-ins compile the same sources (`AUExtension/` plus
 the shared engine and UI files listed in the target) and share `AUExtension/Info.plist`.
 
 ### Frozen at the first public release
@@ -65,12 +71,29 @@ Changing any of these after a release breaks every saved host project:
 - **Component codes:** type `aumi`, subtype `olfh`, manufacturer `Arln`, name `andrew ralon: op1 lfo hero`
   (`AUExtension/Info.plist`). The Mac and iOS plug-ins use the same codes, so a Logic for iPad
   project opens on the Mac.
+- **The device parameter** (address 0): `op1`, `tx6`, `tp7`, then **`auto`** (`LfoParamAddress.autoChoice` = 3,
+  the default; state version 6). The engine itself resolves the device in use (`LfoParamAddress.resolveDevice`, the
+  one rule for every host) into `activeDevice` (address 8) from the choice and `foundDevices` (address 9, the
+  connected devices, reported by `LfoMidiOut`). Addresses 8 and 9 are the engine's own: never published, saved or
+  restored (`migrate` strips them). The panel shows `activeDevice`'s LFOs. `LfoParamAddress.deviceCount` is the
+  device count as a literal for the render path; a test keeps it equal to `LfoParamTable.devices.count`.
+- **Each device has its own set of LFOs** (state version 5): the OP-1's block of 8 slots is the original one
+  (addresses 100-259), the TX-6's starts at 300 and the TP-7's at 500, with the same 20-address stride and the same
+  offsets (`on`, `track`, `param`, ...). The engine builds only the active device's block; the others wait in the
+  parameter store. The TX-6 and TP-7 blocks start with every LFO **off**; the OP-1's keeps its three (the first factory
+  preset). Offsets 10 and 11 of the OP-1's block were the old per-device `param` (TX-6, TP-7): **no longer published**
+  (they would alias the new ones, and `auval` fails a plug-in whose published parameters share storage), kept only so
+  `LfoStateMigration` can read a state saved before. A state before version 5 had one shared set: migration copies it
+  into every device's block. Factory presets are the OP-1's and touch only its block.
 - **Parameter addresses and identifiers** (`LfoParamAddress`). Logic stores values by address, and
   through the AUv2 bridge `auval` reports IDs hashed from the identifier. Never renumber, and never
   change what a value at an address *means*: add a new address, or bump `op1lfohero.version` in
   `fullState` and migrate in its setter. (A test project saved before the rate index became
   0-based came back one rate off: that is what this rule prevents.)
 - **Factory preset order.**
+- **The "plug-in is sending" notification name** (`PluginPresence.name`): the app and the plug-in
+  are separate binaries and a user may run any version of each, so the app's warning (two senders
+  on one device) depends on the name never changing.
 - New options go at the **end** of a value list, so saved indices keep their meaning.
 
 - **What a value list means**, too: the clock menu (`LfoClockSettings.Choice`: project / fixed /
@@ -81,15 +104,20 @@ Changing any of these after a release breaks every saved host project:
   plug-in" in `notes/RESEARCH.md`). Adding one back shifts indices: migrate.
 
 **Saved state.** `fullState` holds every value by address under `op1lfohero.params`, plus
-`op1lfohero.version` (now 4); its setter migrates older versions (`LfoStateMigration`). It
+`op1lfohero.version` (now 6) and the MIDI port choice `op1lfohero.port` ("" = auto); its setter migrates older
+versions (`LfoStateMigration`; version 5's `op1lfohero.deviceAuto` / the VST3's `olfh.deviceAuto` become the
+device parameter's `auto`). The VST3 saves the same keys, so a state means the same in either. It
 deliberately **drops the base class's `data` key**: `AUAudioUnit` serialises that by the parameter
 tree's *layout*, and restoring it into a tree laid out differently (a parameter moved into a
 group) throws inside `setFullState`, which showed in Logic as a blank plug-in window. So the
 tree's grouping and order are free to change; addresses, identifiers and value meanings are not.
 
 The `version` integer in the `AudioComponents` entry is `major << 16 | minor << 8 | patch`
-(`65536` = 1.0.0). Bump it with every Mac release: hosts cache a plug-in's description and use the
+(`66048` = 1.2.0). Bump it with every release: hosts cache a plug-in's description and use the
 version to notice an update.
+
+**iOS and Mac always carry the same version number** (`MARKETING_VERSION` in every target, Debug
+and Release, and this integer). Decided 2026-12-01, starting at 1.2.0; see `notes/SHIPPING.md`.
 
 ### The render path is real-time
 
@@ -141,16 +169,28 @@ auval -v aumi olfh Arln     # expect: AU VALIDATION SUCCEEDED
   its own folder, and the glob picks the first, often an old build. Ask `xcodebuild` for
   `BUILT_PRODUCTS_DIR`, as above.
 - `pluginkit -a <path>/OP1LFOHeroAU.appex` registers without launching; `pluginkit -mv -i
-  com.andrewralon.op1-lfo-hero.mac.au` lists what is registered. Keep **one** registered copy of the
+  com.andrewralon.op1-lfo-hero.macau` lists what is registered. Keep **one** registered copy of the
   codes on a Mac: remove an iOS ("Designed for iPad") copy or an older build with `pluginkit -r`.
+- **A host-level check beyond `auval`:** `tools/au-host/audiff.swift` hosts the registered plug-in the way a
+  host does (tempo, transport, notes in, a parameter change, a stop and restart, saved states of every
+  version) and writes everything observable to a text file. Run it against two builds (swap what is
+  registered with `pluginkit -r` / `-a`) and `diff` the files: it found nothing different between the build
+  before and the one after the neutral-events, shared-parameter-list and footer-menu changes.
 - **Re-run `auval` before believing a failure right after a rebuild.** The previous build's
   extension process can still answer (every parameter reads back 0, or "didn't find the
   component"); it passes on the next run.
+- **`auval` on a Release build:** build it with its own `-derivedDataPath`, then copy the app (`ditto`) to a folder
+  that is not under `/tmp` (e.g. `~/Library/Developer/Xcode/DerivedData/olfh-release-check/`) and open it once: an
+  app under `/private/tmp` is listed by `pluginkit` but never reaches `auval -a`. `pluginkit -mv` shows the copy in
+  use; old builds in other `DerivedData` folders (and an archive's `ArchiveIntermediates`) get registered again on
+  their own, so `pluginkit -r` until the one you want is listed, and put the dev build back afterwards.
 - **Logic must be restarted** to list a newly registered plug-in (or Plug-in Manager → Reset &
   Rescan Selection).
-- In Logic it has to sit on the **same channel strip** as the External Instrument that sends to the
-  device, on a **software instrument track**: external MIDI tracks have no MIDI FX slot. Logic does
-  not record a MIDI FX plug-in's output.
+- In Logic it goes in the **MIDI FX slot of a software instrument track** (external MIDI tracks have no MIDI FX
+  slot). On the Mac it sends to the device itself, so the External Instrument's MIDI Destination is None (the
+  plug-in passes no MIDI to its host on the Mac). The External Instrument is **still required**: with the instrument
+  slot empty, Logic stops calling the plug-in's render block, so it sends nothing (measured 2026-12-04). It also
+  brings the device's audio back. Logic does not record a MIDI FX plug-in's output.
 
 ### Panel screenshots without a host
 
@@ -170,8 +210,77 @@ prints (`wrote <path>`). Copy the result to `/tmp/claude-ss/` with the other scr
 
 `cd ios && fastlane mac beta` builds the Mac app with its plug-in and uploads it to TestFlight
 (automatic signing with the App Store Connect key; the iOS lanes keep using `match`). The Mac app
-has its own `MARKETING_VERSION` and build numbers. The steps are in `notes/SHIPPING.md` ("Mac app
+has its own build numbers, but always the iOS app's version. The steps are in `notes/SHIPPING.md` ("Mac app
 and plug-in").
+
+## Ableton Live plug-in (VST3, `ios/VST3/`)
+
+Live cannot host the Audio Unit (it lists no `aumi` plug-ins, and an AU has no MIDI out there), and Live merges
+every MIDI channel to one when it routes MIDI between tracks. So this is a **VST3 instrument** that opens the
+device's CoreMIDI port itself and sends straight to it, keeping all channels. The evidence, the measurements and
+every decision are in `notes/RESEARCH.md` ("Ableton Live: MIDI out of a VST3 plug-in") and `notes/PLANS.md` ("op1
+lfo hero in Ableton Live"). The user-facing page is `docs/live.html` (not linked from the home page until release).
+
+What it is: the **Audio Unit's own parts, not a rewrite**, compiled into a static library by `build.sh`: the
+engine (`LfoRenderCore`, which also resolves "auto"), the MIDI out (`LfoMidiOut`: port scan, timestamped direct send,
+"a plug-in is sending"), the parameter list, presets and state migration, and the panel (`LfoPanelView`). They sit
+behind a C interface (`OlfhCAPI.swift`, `olfh.h`), driven by a thin C++ shell on the Steinberg VST3 SDK (MIT,
+v3.8.1, cloned into the ignored `build/vst3sdk`). The Logic and Live plug-ins cannot disagree, and both panels have
+the same fields, menus (device with auto, presets, midi port) and status line.
+
+| File | Role |
+|---|---|
+| `OlfhCAPI.swift`, `olfh.h` | the C interface: events in, MIDI out, the parameter list, presets, state, the port |
+| `OlfhPanel.swift` | the shipping SwiftUI panel in an `NSHostingView`, answering the same `LfoPanelSource` as the AU's |
+| `Source/OlfhPlugin.cpp` | processor, controller and view: no MIDI, device or state logic of its own |
+| `build.sh`, `CMakeLists.txt`, `package.sh` | library, plug-in, and the signed (and notarized, with credentials) disk image |
+| `harness.cpp`, `panel_smoke.mm` | host-less checks of the C interface, and the panel rendered off-screen to a PNG |
+
+Rules, because some of them are not obvious:
+
+- **Frozen at the first release**, like the AU: the VST3 class ids (in `OlfhPlugin.cpp`), the bundle identifier
+  `com.andrewralon.op1-lfo-hero.vst3`, the parameter ids (= the engine's addresses, the same as the AU's), the state
+  format (the AU's `fullState` content as JSON, `op1lfohero.port` included; the pre-release `olfh.port` and
+  `olfh.deviceAuto` keys are migrated), preset order. Live sets store them.
+- **The parameter list is `LfoParamDescriptors.all`** (`LfoParamNames.swift`): the AU's tree and the VST3 both read
+  it. Never edit one side's copy. `LfoStateMigration.migrate` is the one state upgrade path. Names, strings,
+  grouping and order are free; identifiers and addresses are not.
+- **Swift 5 language mode** (`SWIFT_VERSION = 5.0`, as every shipping target), nonisolated by default. The library
+  build matches; Swift 6 rejects `PluginPresence`.
+- **Not `kDistributable`**: the processor and the controller share one engine (the panel draws its live state and
+  sets its port), so they must run in one process.
+- **The render thread never allocates, locks or waits**: `process()` packs the host's events into a buffer sized in
+  the constructor (a null `packed` crashed the SDK validator once), reads the factory presets from tables built in
+  the constructor, and calls `olfh_render` and `olfh_midi_send`, both `@_noLocks`. A call with **zero samples** still
+  renders, so its parameter changes land. Port scans and presence posts run on `LfoMidiOut`'s timer. Never call
+  `olfh_set` from `process()`.
+- **Timestamp every send** (`LfoMidiSender` does: the buffer's host time plus each event's sample offset). Sending
+  with timestamp 0 is quantised to the audio block (measured: up to 7.5 ms of jitter at a 1024 buffer). The USB
+  driver honours a future timestamp.
+- **One panel, two sources.** What a plug-in shows belongs in `LfoPanelView` and `LfoPanelSource`, answered by both
+  the AU and `OlfhPanel.swift`; no host gets a control of its own. After touching the panel, render it from both:
+  the Mac app's `--panel-snapshot` and `panel_smoke.mm`.
+- **The version is the apps'**: `CMakeLists.txt` reads `MARKETING_VERSION` from the Xcode project (and stops if the
+  targets disagree) and passes it to the class versions; `package.sh` names the image from the same number.
+- **Do not rebuild the plug-in a running Live has loaded** into its own folder. `package.sh` builds in
+  `build/cmake-dist` with the dev link off; a normal dev build (`build/cmake`) links itself into
+  `~/Library/Audio/Plug-Ins/VST3`.
+
+```bash
+cd ios/VST3
+./build.sh && cmake -S . -B build/cmake -G Xcode && cmake --build build/cmake --config Release --target Op1LfoHero
+build/cmake/bin/Release/validator "build/cmake/VST3/Release/op1 lfo hero.vst3"     # expect: 47 tests passed
+clang++ -std=c++17 harness.cpp build/libolfh.a -L/usr/lib/swift -Wl,-rpath,/usr/lib/swift -o build/harness && build/harness
+./package.sh        # signed image; set NOTARY_PROFILE, or source ../fastlane/.env in a subshell, to notarize
+```
+
+Testing it in Live: **restart Live after every rebuild**; **clear any automation on the track first** (a stepped
+"Device On" lane once looked like a bug); **turn the device's output "Track" switch off** in Live's MIDI ports (Live
+and the plug-in would both write to it); the OP-1 can be read with `tools/midi/anymidi` only when sending to IAC (it
+transmits nothing back; its own MIDI monitor screen is the proof of delivery). Live lists a plug-in's parameters for
+automation only after "Configure" (touch a control in the panel); with 96 parameters its own strip starts empty and a
+VST3 cannot draw there. `tools/midi/miditimes` and `futuresend` (built by `tools/midi/build.sh`) measure the timing
+and timestamps.
 
 ## Python desktop app (`src/`)
 
@@ -463,6 +572,13 @@ Capture at each device's **native** resolution, and fill every slot App Store Co
 replaces `ios/fastlane/screenshots/en-US/` (never a half-updated set). Look at every image in
 `/tmp/claude-ss/` afterwards, then `cd ios && fastlane upload_media overwrite:false`.
 
+**Mac App Store screenshots:** `ios/fastlane/capture_mac_screenshots.sh` makes the same six shots
+from the Mac app at 2560×1600 (16:10) into `ios/fastlane/screenshots_mac/en-US/`, kept apart from
+the iOS set. The Mac app has no UI tests, so each shot is a launch with flags (`--uitest-demo-lfos`
+starts the two LFOs, `--uitest-open help|settings|devices`); the window is captured by id, so nothing takes
+the focus, but the screen must be awake. It overwrites the Mac app's own saved settings, as the iOS
+tests do in the simulator.
+
 | Slot (App Store Connect name) | Simulator | Pixels | Set |
 |---|---|---|---|
 | iPhone Dynamic Island (medium) — **required** | `iPhone 17` | 1206×2622 | `APP_IPHONE_61` |
@@ -601,6 +717,18 @@ xcodebuild test \
   -destination 'id=<simulator-udid>' \
   -only-testing:op1-lfo-heroTests 2>&1 | grep -E "error:|Executed .* tests"
 ```
+
+The same test files also run **on the Mac** (`op1-lfo-heroMacTests`, hosted by the Mac app, in the
+`op1-lfo-hero-mac` scheme), which is where the `#if os(macOS)` branches and macOS framework
+behaviour get tested. Run both after touching shared code:
+
+```bash
+xcodebuild test -project op1-lfo-hero.xcodeproj -scheme op1-lfo-hero-mac \
+  -destination 'platform=macOS,arch=arm64' -only-testing:op1-lfo-heroMacTests 2>&1 | grep -E "error:|Executed .* tests"
+```
+
+Text that names a gesture differs by platform ("tap" / "click", `GestureWord`): compare against
+`"\(GestureWord.tap) …"` in a test, not a literal.
 
 **A launch failure is not a test failure — just rerun.** This appears intermittently and has
 nothing to do with the code:
