@@ -113,6 +113,10 @@ platform :ios do
   lane :upload_screenshots do
     ENV["FASTLANE_ENABLE_BETA_DELIVER_SYNC_SCREENSHOTS"] = "1"
     deliver(
+      # Without app_version, deliver guesses one (it took 1.1.1 from a stale .ipa) and tries to rename
+      # the version being prepared to it.
+      app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero"),
+      skip_app_version_update: true,
       skip_metadata: true,
       skip_binary_upload: true,
       sync_screenshots: true,
@@ -127,6 +131,8 @@ platform :ios do
     ENV["FASTLANE_ENABLE_BETA_DELIVER_SYNC_SCREENSHOTS"] = "1"
     begin
       deliver(
+        app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero"),
+        skip_app_version_update: true,
         skip_metadata: true,
         skip_binary_upload: true,
         sync_screenshots: true,
@@ -156,6 +162,8 @@ platform :ios do
   lane :previews do |options|
     begin
       deliver(
+        app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "op1-lfo-hero"),
+        skip_app_version_update: true,
         skip_metadata: true,
         skip_screenshots: true,
         skip_binary_upload: true,
@@ -270,6 +278,24 @@ platform :mac do
     push_git_tags
   end
 
+  desc "Upload the Mac screenshots (fastlane/screenshots_mac/, from capture_mac_screenshots.sh) to the macOS version, replacing what is there"
+  lane :upload_screenshots do
+    ENV["FASTLANE_ENABLE_BETA_DELIVER_SYNC_SCREENSHOTS"] = "1"
+    deliver(
+      platform: "osx",
+      app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "OP1LFOHeroMac"),
+      screenshots_path: "./fastlane/screenshots_mac",
+      app_previews_path: "./fastlane/app_previews_mac",
+      skip_metadata: true,
+      skip_binary_upload: true,
+      skip_app_version_update: true,
+      sync_screenshots: true,
+      overwrite_screenshots: true,
+      force: true,
+      precheck_include_in_app_purchases: false
+    )
+  end
+
   # The macOS version has its own description, what's new, keywords and reviewer notes (the name,
   # subtitle and privacy URL are the record's, shared with iOS). They live in metadata_mac/; its
   # review_information/ is gitignored, as the iOS one is (contact details).
@@ -279,6 +305,8 @@ platform :mac do
       platform: "osx",
       app_version: get_version_number(xcodeproj: "op1-lfo-hero.xcodeproj", target: "OP1LFOHeroMac"),
       metadata_path: "./fastlane/metadata_mac",
+      # The Deliverfile's previews are the iOS ones: an empty folder, so none go to the Mac version.
+      app_previews_path: "./fastlane/app_previews_mac",
       skip_binary_upload: true,
       skip_screenshots: true,
       skip_app_version_update: true,
