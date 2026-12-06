@@ -249,6 +249,7 @@ final class AppState: ObservableObject {
     /// Read the saved settings blob from the Keychain, migrating a legacy `UserDefaults` copy in
     /// on the first run after this switch. `UserDefaults` is sandboxed to the app container and
     /// is wiped by an ordinary delete+reinstall; the Keychain is not, so this is a one-way move.
+    /// (On macOS `KeychainStore` itself keeps the blob in `UserDefaults`: see its comment.)
     private func loadSettingsData() -> Data? {
         if let data = KeychainStore.load(account: settingsKey) { return data }
         guard let legacy = UserDefaults.standard.data(forKey: settingsKey) else { return nil }
