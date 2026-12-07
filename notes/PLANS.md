@@ -214,9 +214,16 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       the signing flags passed twice to the export; the API key may not use cloud-managed
       distribution certificates (now match: `fastlane mac certs`); the plug-in's ID `….mac.au`
       rejected (90347), now `….macau`. Beta tags now carry the version (build numbers restart).
-- [ ] C8 🙋 TestFlight on both: the app on iPhone/iPad and Mac, the plug-in in Logic (Mac) and in
+- [x] C8 🙋 TestFlight on both: the app on iPhone/iPad and Mac, the plug-in in Logic (Mac) and in
       B1's host (iPad). App Store signing is not the debug signing tested so far.
+      Done 2026-12-06: passed on iPhone, iPad and Mac (Mac build 2). Found: the Mac app asked for
+      the login keychain password on every save (fixed in Mac build 2: settings in the container);
+      TestFlight offered the iPad build on the Mac (the tester groups' "iPhone and iPad apps on
+      Apple silicon Macs" setting, separate from C4's), whose "?" crashed: not the Mac app.
 - [ ] C9 🙋 Submit both 1.2.0 versions; then PR #6 to `main` (publishes `docs/`), tag `v1.2.0`.
+      Submitted 2026-12-06 (iOS build 2, Mac build 2; release: automatically after approval).
+      #8's description and the README are ready. After approval: squash-merge #8, merge #6, tag
+      `v1.2.0`, and update the repo's GitHub description.
 
 ## Goal
 
