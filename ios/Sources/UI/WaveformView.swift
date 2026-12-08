@@ -11,11 +11,8 @@ struct WaveformView: View {
 
     var body: some View {
         Canvas { ctx, size in
-            let nCycles = Double(8 * PPQN) / (Double(rateTicks) * wave.cycleMultiplier)
             let w       = size.width
             let midY    = size.height / 2
-            let amp     = midY * 0.88
-            let steps   = Int(w * 1.5)
             let waveStroke = StrokeStyle(lineWidth: size.height * 0.012, lineCap: .round, lineJoin: .round)
 
             var center = Path()
@@ -30,30 +27,10 @@ struct WaveformView: View {
             for (inverted, group) in [(false, normalGroup), (true, invertedGroup)] {
                 guard !group.isEmpty else { continue }
 
-                // Build shared point array — same shape for every track in this group
-                var pts = [CGPoint]()
-                pts.reserveCapacity(steps + 1)
-                var prevStep = -1; var stepY = 0.0
-                for i in 0...steps {
-                    let t     = Double(i) / Double(steps)
-                    let phase = (t * nCycles).truncatingRemainder(dividingBy: 1.0)
-                    var y: Double
-                    if wave == .random {
-                        let globalStep = Int(t * nCycles * 2)
-                        if globalStep != prevStep {
-                            let hh = UInt32(bitPattern: Int32(bitPattern: UInt32(globalStep + 1) &* 2654435761))
-                            stepY = Double(hh) / Double(UInt32.max) * 2.0 - 1.0
-                            prevStep = globalStep
-                        }
-                        y = stepY
-                    } else {
-                        y = wave.value(at: phase)
-                    }
-                    if inverted { y = -y }
-                    pts.append(CGPoint(x: CGFloat(t) * w,
-                                      y: midY - CGFloat(y) * amp))
-                }
-
+                // Same shape for every track in this group, so one point array serves them all.
+                let pts = lfoCurvePoints(wave: wave,
+                                         cycleBeats: Double(rateTicks) * wave.cycleMultiplier / Double(PPQN),
+                                         inverted: inverted, size: size)
                 strokeStriped(&ctx, points: pts, colors: group.map(\.color), style: waveStroke)
             }
         }
@@ -115,46 +92,64 @@ struct MultiWaveformView: View {
 
     private func displayTicks(_ lfo: LfoClip) -> Int {
         if let secs = lfo.freeRatePeriod {
-            return max(1, Int(secs * max(AppState.minBpm, bpm) * Double(PPQN) / 60.0))
+            return max(1, Int(secs * max(TempoLimits.min, bpm) * Double(PPQN) / 60.0))
         }
         return lfo.rateTicks
     }
 
     private func buildPoints(lfo: LfoClip, size: CGSize) -> [CGPoint] {
-        let nCycles = Double(8 * PPQN) / (Double(displayTicks(lfo)) * lfo.wave.cycleMultiplier)
-        let amplitude = size.height / 2 * 0.88
-        let steps = Int(size.width * 1.5)
-        var pts = [CGPoint]()
-        pts.reserveCapacity(steps + 1)
-        var prevStep = -1; var stepY = 0.0
-
-        for i in 0...steps {
-            let t = Double(i) / Double(steps)
-            let phase = (t * nCycles).truncatingRemainder(dividingBy: 1.0)
-            var y: Double
-            if lfo.wave == .random {
-                let globalStep = Int(t * nCycles * 2)
-                if globalStep != prevStep {
-                    let h = UInt32(bitPattern: Int32(bitPattern: UInt32(globalStep + 1) &* 2654435761))
-                    stepY = Double(h) / Double(UInt32.max) * 2.0 - 1.0
-                    prevStep = globalStep
-                }
-                y = stepY
-            } else {
-                y = lfo.wave.value(at: phase)
-            }
-            if lfo.inverted { y = -y }
-            pts.append(CGPoint(x: CGFloat(t) * size.width,
-                               y: size.height / 2 - CGFloat(y) * amplitude))
-        }
-        return pts
+        lfoCurvePoints(wave: lfo.wave,
+                       cycleBeats: Double(displayTicks(lfo)) * lfo.wave.cycleMultiplier / Double(PPQN),
+                       inverted: lfo.inverted, size: size)
     }
+}
+
+// MARK: - Shared with the plug-in panel (AUExtension/LfoPanelView.swift)
+
+/// One LFO curve as points across `size`: `windowBeats` LFO-clock beats starting at `startBeat`,
+/// one cycle every `cycleBeats`. y is the wave (−1…1) mapped onto `range`, a band of the view's
+/// height in 0…1 from the top; the default is the app's ±88 % around the middle.
+///
+/// Random has no closed form, so it is drawn as a stable pseudo-random step per half cycle; the
+/// real values come from the engine's generator.
+func lfoCurvePoints(wave: LfoWave, cycleBeats: Double, inverted: Bool, size: CGSize,
+                    startBeat: Double = 0, windowBeats: Double = 8,
+                    map: ((Double) -> Double)? = nil) -> [CGPoint] {
+    let steps = max(1, Int(size.width * 1.5))
+    let cycle = max(cycleBeats, 1e-6)
+    let midY = size.height / 2
+    let amplitude = midY * 0.88
+    var pts = [CGPoint]()
+    pts.reserveCapacity(steps + 1)
+    var prevStep = Int.min; var stepY = 0.0
+    for i in 0...steps {
+        let t = Double(i) / Double(steps)
+        let cycles = (startBeat + t * windowBeats) / cycle
+        var y: Double
+        if wave == .random {
+            let globalStep = Int((cycles * 2).rounded(.down))
+            if globalStep != prevStep {
+                let h = UInt32(bitPattern: Int32(truncatingIfNeeded: (globalStep + 1) &* 2654435761))
+                stepY = Double(h) / Double(UInt32.max) * 2.0 - 1.0
+                prevStep = globalStep
+            }
+            y = stepY
+        } else {
+            y = wave.value(at: cycles - cycles.rounded(.down))
+        }
+        if inverted { y = -y }
+        let py: CGFloat
+        if let map { py = CGFloat(map(y)) * size.height } else { py = midY - CGFloat(y) * amplitude }
+        pts.append(CGPoint(x: CGFloat(t) * size.width, y: py))
+    }
+    return pts
 }
 
 /// Strokes `points` in one color, or in solid alternating segments when several tracks share the
 /// curve. Each segment starts at the last point of the previous one so there is never a break.
-private func strokeStriped(_ ctx: inout GraphicsContext, points pts: [CGPoint], colors: [Color],
-                           style: StrokeStyle) {
+/// `emphasis` draws the segments of one color at another width (the plug-in's selected LFO).
+func strokeStriped(_ ctx: inout GraphicsContext, points pts: [CGPoint], colors: [Color],
+                           style: StrokeStyle, emphasis: (color: Int, lineWidth: CGFloat)? = nil) {
     guard pts.count > 1, let first = colors.first else { return }
     if colors.count == 1 {
         var path = Path()
@@ -173,7 +168,9 @@ private func strokeStriped(_ ctx: inout GraphicsContext, points pts: [CGPoint], 
         for i in start...end {
             if i == start { path.move(to: pts[i]) } else { path.addLine(to: pts[i]) }
         }
-        ctx.stroke(path, with: .color(colors[ci % colors.count]), style: style)
+        var segment = style
+        if let emphasis, ci % colors.count == emphasis.color { segment.lineWidth = emphasis.lineWidth }
+        ctx.stroke(path, with: .color(colors[ci % colors.count]), style: segment)
         ci += 1
         start = end   // overlap by 1 pt — prevents pixel-level gaps
     }

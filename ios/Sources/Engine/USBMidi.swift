@@ -1,7 +1,9 @@
 import Combine
 import CoreMIDI
 import Foundation
+#if os(iOS)
 import UIKit
+#endif
 
 /// CoreMIDI USB MIDI transport. Auto-detects any known TE device plugged in via USB-C.
 /// Sends raw MIDI bytes (no BLE timestamp wrapper). Calls the same onClock/onStart/onStop/onCC
@@ -85,6 +87,8 @@ final class USBMidi: NSObject, ObservableObject {
         q.asyncAfter(deadline: .now() + 1.0) { self.scanForDevices() }
         q.asyncAfter(deadline: .now() + 1.5) { self.scanForDevices() }
 
+        // iOS only: on the Mac the app is never suspended and CoreMIDI's notifications arrive.
+        #if os(iOS)
         // Rescan when app foregrounds — catches any plug/unplug that happened while
         // backgrounded without relying on notifications that iOS may not deliver in background.
         foregroundObserver = NotificationCenter.default.addObserver(
@@ -94,6 +98,7 @@ final class USBMidi: NSObject, ObservableObject {
             guard let self, !self.suppressAutoScan else { return }
             self.midiRunLoop?.perform { self.recreateClient() }
         }
+        #endif
     }
 
     // Tears down and recreates the CoreMIDI client/ports from scratch, forcing a fresh
@@ -166,7 +171,7 @@ final class USBMidi: NSObject, ObservableObject {
                 if matchProfile == nil {
                     matchDest = dest; matchName = name; matchProfile = p
                 }
-            } else {
+            } else if USBMidi.isDeviceCandidate(dest) {
                 otherNames.append(name)
             }
         }
@@ -265,6 +270,20 @@ final class USBMidi: NSObject, ObservableObject {
             }
             return
         }
+    }
+
+    /// Whether an endpoint that matched no profile is still worth naming in the status bar as
+    /// "found". On the Mac, other apps' virtual ports (a DAW's, Akai's "Akai Network - MIDI") have
+    /// no device behind them and are always there, so naming them reads as if a device were half
+    /// connected. They stay in `discovered`, so the device picker still offers them. iOS keeps
+    /// naming everything, as before.
+    private static func isDeviceCandidate(_ ep: MIDIEndpointRef) -> Bool {
+        #if os(macOS)
+        var entity: MIDIEntityRef = 0
+        return MIDIEndpointGetEntity(ep, &entity) == noErr && entity != 0
+        #else
+        return true
+        #endif
     }
 
     private func midiName(_ ep: MIDIEndpointRef) -> String? {

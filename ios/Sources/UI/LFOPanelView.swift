@@ -16,8 +16,8 @@ private struct ClockWaitingBanner: ViewModifier {
                     // (an op-1 in the wrong tempo mode).
                     let device = app.profile.caps.clockLabel
                     Text(app.isConnected
-                         ? "lfos paused — no clock from \(device). tap to use the app clock"
-                         : "lfos paused — \(device) not connected. tap to use the app clock")
+                         ? "lfos paused — no clock from \(device). \(GestureWord.tap) to use the app clock"
+                         : "lfos paused — \(device) not connected. \(GestureWord.tap) to use the app clock")
                         .font(.system(size: m.lfoChipFont, weight: .semibold, design: .monospaced))
                         .foregroundColor(C.yellow)
                         .multilineTextAlignment(.center)
@@ -42,9 +42,10 @@ private extension View {
 /// rather than copying a frame into state: a frame passed up through a SwiftUI preference arrived
 /// as zero and never updated, which made every touch count as "elsewhere".
 final class OnDeckRegion {
-    weak var view: UIView?
+    weak var view: PlatformView?
 
-    /// `windowPoint` is in window coordinates, as `UITouch.location(in: nil)` reports them.
+    /// `windowPoint` is in window coordinates, as `UITouch.location(in: nil)` (iOS) and
+    /// `NSEvent.locationInWindow` (Mac) report them.
     func contains(_ windowPoint: CGPoint) -> Bool {
         guard let view, view.window != nil else { return false }
         return view.convert(view.bounds, to: nil).contains(windowPoint)
@@ -62,6 +63,7 @@ extension EnvironmentValues {
     }
 }
 
+#if os(iOS)
 /// An invisible view the size of whatever it is the background of; it registers itself as the
 /// LFO controls' region.
 struct OnDeckRegionMarker: UIViewRepresentable {
@@ -134,6 +136,56 @@ struct TouchStartObserver: UIViewRepresentable {
         }
     }
 }
+#else
+/// The Mac twin of the marker above: an `NSView` that never takes a click.
+struct OnDeckRegionMarker: NSViewRepresentable {
+    let region: OnDeckRegion
+
+    func makeNSView(context: Context) -> PassThroughView {
+        let v = PassThroughView()
+        region.view = v
+        return v
+    }
+
+    func updateNSView(_ v: PassThroughView, context: Context) { region.view = v }
+
+    final class PassThroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// The Mac twin of the touch observer above: a local event monitor sees every mouse-down in the
+/// app before the control under it does, and passes the event on unchanged. Clicks in other
+/// windows (help, settings) are ignored.
+struct TouchStartObserver: NSViewRepresentable {
+    let onTouchBegan: (CGPoint) -> Void
+
+    func makeNSView(context: Context) -> ObserverView {
+        let v = ObserverView()
+        v.onTouchBegan = onTouchBegan
+        return v
+    }
+
+    func updateNSView(_ v: ObserverView, context: Context) { v.onTouchBegan = onTouchBegan }
+
+    final class ObserverView: NSView {
+        var onTouchBegan: ((CGPoint) -> Void)?
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                if let self, event.window === self.window { self.onTouchBegan?(event.locationInWindow) }
+                return event
+            }
+        }
+    }
+}
+#endif
 
 struct LFOPanelView: View {
     @Environment(\.onDeckRegion) private var onDeckRegion
@@ -147,8 +199,6 @@ struct LFOPanelView: View {
     @State private var editorSnapshot: EditorSnapshot? = nil
     @State private var chipSnapshot: LfoClip? = nil
     @State private var showDeleteConfirm = false
-    @State private var showHelp = false
-    @State private var showSettings = false
     /// Choose the parameter an LFO will drive with the cycle button (the picker goes through
     /// `recentre` itself, so that a drag only re-centers where it lands).
     ///
@@ -427,7 +477,7 @@ struct LFOPanelView: View {
     }
 
     @ViewBuilder private var helpBtn: some View {
-        Button { showHelp = true } label: {
+        Button { app.showHelp = true } label: {
             Image(systemName: "questionmark.circle.fill").font(.system(size: m.actionIconSize))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(C.bg3).foregroundColor(C.text)
@@ -437,7 +487,7 @@ struct LFOPanelView: View {
     }
 
     @ViewBuilder private var settingsBtn: some View {
-        Button { showSettings = true } label: {
+        Button { app.showSettings = true } label: {
             Image(systemName: "gearshape.fill").font(.system(size: m.actionIconSize))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(C.bg3).foregroundColor(C.text)
@@ -662,24 +712,24 @@ struct LFOPanelView: View {
             selectedLfoID = nil
         }
         .sheet(isPresented: Binding(
-            get: { !m.isIpad && showHelp },
-            set: { if !$0 { showHelp = false } }
+            get: { !m.isIpad && app.showHelp },
+            set: { if !$0 { app.showHelp = false } }
         )) { HelpView() }
-        .fullScreenCover(isPresented: Binding(
-            get: { m.isIpad && showHelp },
-            set: { if !$0 { showHelp = false } }
+        .fullScreenCoverOrSheet(isPresented: Binding(
+            get: { m.isIpad && app.showHelp },
+            set: { if !$0 { app.showHelp = false } }
         )) { HelpView() }
         .sheet(isPresented: Binding(
-            get: { !m.isIpad && showSettings },
-            set: { if !$0 { showSettings = false } }
+            get: { !m.isIpad && app.showSettings },
+            set: { if !$0 { app.showSettings = false } }
         )) { SettingsView() }
-        .fullScreenCover(isPresented: Binding(
-            get: { m.isIpad && showSettings },
-            set: { if !$0 { showSettings = false } }
+        .fullScreenCoverOrSheet(isPresented: Binding(
+            get: { m.isIpad && app.showSettings },
+            set: { if !$0 { app.showSettings = false } }
         )) { SettingsView() }
         // The tutorial never sits over a sheet, and replay waits for these to close.
-        .onChange(of: showHelp)     { _, shown in tour.sheet(shown) }
-        .onChange(of: showSettings) { _, shown in tour.sheet(shown) }
+        .onChange(of: app.showHelp)     { _, shown in tour.sheet(shown) }
+        .onChange(of: app.showSettings) { _, shown in tour.sheet(shown) }
     }
 }
 
@@ -709,11 +759,15 @@ private struct OptionListPopover: View {
     var snug = false
     let onPick: (Int) -> Void
     @Environment(\.metrics) private var m
+    #if os(iOS)
     private let isPad = UIDevice.current.userInterfaceIdiom == .pad
+    #else
+    private let isPad = true   // the Mac window is laid out as an iPad's
+    #endif
 
     /// The widest label, plus a gutter each side that clears the checkmark on the selected row.
     private var snugWidth: CGFloat {
-        let font = UIFont.systemFont(ofSize: m.pickerFont, weight: .bold)
+        let font = PlatformFont.systemFont(ofSize: m.pickerFont, weight: .bold)
         let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         return ceil(widest + 2 * m.pickerFont * 2.2)
     }
@@ -752,7 +806,7 @@ private struct OptionListPopover: View {
         // The list's real height: a row is a line of text, 4pt padding top and bottom and a divider,
         // inside 8pt of padding top and bottom. Guessing a round 44pt a row left a blank band under
         // the last row once a list was long enough to need the scrolling frame.
-        let line = UIFont.systemFont(ofSize: m.pickerFont, weight: .bold).lineHeight
+        let line = PlatformFont.systemFont(ofSize: m.pickerFont, weight: .bold).lineHeight
         let naturalH = ceil(CGFloat(labels.count) * (line + 9) + 16)
         let cappedH  = min(naturalH, m.screen.height * 0.6)
 
@@ -1107,15 +1161,10 @@ private struct ActiveLfoChip: View {
     @Environment(\.metrics) private var m
 
     private func chipLabel() -> Text {
-        let t = lfo.track == 0 ? "m" : "\(lfo.track)"
         let dCenter = isTempo ? Int(lfo.centerValue.rounded()) : Int(nativeToUI(lfo.centerValue, valueMax: valueMax))
         let dDepth  = isTempo ? Int(lfo.depth.rounded())       : Int(nativeToUI(lfo.depth, valueMax: valueMax))
-        var result = Text(t)
-        if lfo.inverted { result = result + Text(Image(systemName: "arrow.up.arrow.down")) }
-        result = result + Text("·\(paramShort)·\(lfo.wave.shortName)")
-        result = result + Text("·\(lfo.rateLabel)·\(dCenter)±\(dDepth)·")
-        result = result + Text(Image(systemName: lfo.loop ? "repeat" : "arrow.right.to.line"))
-        return result
+        return LfoChipText.make(track: lfo.track, inverted: lfo.inverted, param: paramShort, wave: lfo.wave,
+                                rate: lfo.rateLabel, center: dCenter, depth: dDepth, loop: lfo.loop)
     }
 
     var body: some View {

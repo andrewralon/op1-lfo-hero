@@ -57,6 +57,58 @@
     </li>
   </ul>
 
+  <h2 id="logic">logic pro plug-in (mac and ipad)</h2>
+  <ul>
+    <li>
+      <strong>setting it up</strong><br>
+      the steps are behind the <code>?</code> at the bottom right of the plug-in window, and on the mac in the app's help menu (<code>logic pro plug-in setup</code>). <code>logic pro plug-in preview</code> shows the plug-in running without a device or logic.
+    </li>
+    <li>
+      <strong>op1 lfo hero isn't in logic's midi fx list</strong><br>
+      mac: open the op1 lfo hero app once, then quit and reopen logic — logic only looks for new plug-ins when it starts. if it is still missing: logic pro → settings → plug-in manager → reset &amp; rescan selection. ipad: after installing or updating the app, quit logic pro for ipad from the app switcher and reopen it. the plug-in is listed under <code>audio units</code>.
+    </li>
+    <li>
+      <strong>there is no midi fx slot</strong><br>
+      mac: use a software instrument track, not an external midi track — external midi tracks have no midi fx slot. ipad: use a midi track, and tap the <code>plug-ins</code> button in the bar at the bottom.
+    </li>
+    <li>
+      <strong>the plug-in does nothing at all</strong><br>
+      keep an instrument on the track: logic only runs a midi fx plug-in when the track has one. use <code>utility → external instrument</code>, which also lets you hear the device in logic.
+    </li>
+    <li>
+      <strong>the plug-in runs but the device doesn't respond</strong><br>
+      the plug-in sends to the device's usb midi port itself. look at the bottom of the plug-in window: <code>midi port</code> reads <code>auto (op1)</code> (or tx6, tp7) when the device is found, and the status line says <code>no device found</code> when it is not — check the cable and that the device is on. if you picked a port by hand, pick <code>auto</code> again. leave the external instrument's midi destination on <code>none</code>: it would send logic's notes to the device as well. logic's own midi-out light stays dark, because nothing goes through logic.
+    </li>
+    <li>
+      <strong>the app warns that the plug-in is also sending</strong><br>
+      the app and the plug-in are both driving the same device, and their lfos fight. stop the lfos in one of them.
+    </li>
+    <li>
+      <strong>the lfos don't move</strong><br>
+      press play in logic: the lfos follow logic's transport. to keep them running while stopped, set <code>when stopped</code> to <code>free-run</code> at the bottom of the plug-in window.
+    </li>
+    <li>
+      <strong>changing a value</strong><br>
+      drag a number to change it. mac: hold shift for fine steps, scroll over it, double-click it to type one, option-click resets it. ipad: tap it to type one, or use its − and + buttons.
+    </li>
+    <li>
+      <strong>the plug-in doesn't change my device's tempo</strong><br>
+      logic owns the tempo, and a plug-in can't change it or send clock through logic. to sync your device's tempo, send midi clock to it from logic's own synchronization settings.
+    </li>
+    <li>
+      <strong>logic doesn't record the lfo moves</strong><br>
+      logic does not record what a midi fx plug-in sends. automate the plug-in's own settings instead.
+    </li>
+  </ul>
+
+  <h2>known issues</h2>
+  <ul>
+    <li>
+      <strong>tp-7 freezes during a fast volume lfo</strong><br>
+      a tp-7 can freeze (screen, sound and buttons stop) when it receives a steady stream of volume changes, for example a volume lfo at 1 beat or faster. it happens with any app sending midi to it, including op1 lfo hero 1.1.1, so it looks like a tp-7 issue. to recover: power the tp-7 off and on, then unplug and replug its usb-c cable (until you do, its midi port is missing). until it is fixed, use slower rates or a smaller depth for volume lfos on the tp-7: both send fewer changes a second.
+    </li>
+  </ul>
+
   <h2>contact</h2>
   <p>open an issue on github and we'll get back to you:</p>
   <p><a href="https://github.com/andrewralon/op1-lfo-hero/issues">github.com/andrewralon/op1-lfo-hero/issues</a></p>

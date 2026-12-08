@@ -1271,6 +1271,10 @@ the identical code path worked right after. **If a previously-working CC suddenl
 and everything about the setup checks out, reboot the device before suspecting the tooling or the
 MIDI mode setting** — this is a real, if rare, device-side hang, not a MIDI protocol fact.
 
+**Update 2026-12-04:** not rare under load. A steady stream of CC 7 at 26-40 messages a second freezes the
+TP-7 within seconds to two minutes, from any sender (the App Store app on an iPhone included). See
+`TP7_MIDI_FREEZE.md`.
+
 ### TP-7 record (CC 14) — arms, does not record
 
 `CC 14 = 127` puts the TP-7 into **record-armed**: red light blinking, display showing 0
@@ -1480,6 +1484,205 @@ kept (set it true to restore it) and still applies to ticks timed by arrival.
 tick timing. At 400 BPM (6.25 ms a tick) single intervals read 6 or 7 ms, 416.7 / 357.1, so raw mode now spans
 ~0.5 s of ticks (`rawSpanSeconds`). That left ~0.1% wobble (386.9 / 387.7 at 387 BPM), which looked less steady
 than the smoothed readout, so `ClockEngine.antiJitter = true` again (2026-10-18). Raw mode is kept behind the flag.
+
+## MIDI clock from the plug-in (2026-12-01)
+
+**Decision: tempo is out of the plug-in for now.** The OP-1's `tempo` param (`.virtualTempo`) is
+left out of the plug-in's param lists (`LfoParamTable.leftOut`; state version 4 migrates saved
+slots by id). So is every other parameter the plug-in cannot drive, which were all TP-7 entries
+once shown as "(n/a)": direction, play and play/stop (`.transport`: in the app they go through
+`ClockEngine`, sending MIDI start/continue/stop, which Logic drops just like clock, and keeping
+the tape-direction state CC 18 needs) and record, rec seq, cue rec and loop (excluded from the
+app's LFO picker too, for safety or because they cannot be modulated). In the app, an LFO on tempo retunes the app's own MIDI clock, which the OP-1 follows. The
+plug-in has no clock of its own to retune, and giving it one is a feature of its own, with the
+complications below. Removed deliberately, not forgotten: this section is the starting point if
+it comes back.
+
+### Measured on this Mac (Logic Pro 13, MIDI FX plug-in → External Instrument → IAC Driver Bus 1)
+
+| route | what arrived |
+|---|---|
+| the plug-in's MIDI output, through Logic | CCs (13,347) and notes (3,456) arrive; **clock `0xF8` and start `0xFA`: 0**. Logic filters them from a MIDI FX plug-in's output |
+| the same plug-in outside Logic (an out-of-process test host counting its output) | 36.0 ticks/s = 90.0 bpm, 1 start, 198 CCs: the kernel emits correct clock; it is Logic that drops it |
+| the plug-in's **own CoreMIDI client**, `MIDISend` straight to the destination | ~35.8–36.0 ticks/s (90 bpm) on the IAC bus, from inside the extension's normal App Sandbox, no extra entitlement |
+
+- Logic's tempo is read-only to a plug-in (`AUHostMusicalContextBlock` only reports it).
+- Not yet proven end to end: that the **OP-1** (in MIDI sync mode) follows clock sent this way.
+  It follows the app's clock over the same USB port, so it very likely does. That is the first
+  test to run if this comes back: point the experiment below at "OP-1" and watch its metronome.
+- **The iPad plug-in can send directly too** (2026-12-04, Logic Pro for iPad, iPad Pro, OP-1 Field over USB-C): its
+  own CoreMIDI client and output port, `MIDISend` to the OP-1, External Instrument destination none. The OP-1 followed
+  the LFOs; Logic's MIDI-out light stayed dark (nothing passes through Logic). So `LfoMidiOut.sendsDirectly` is true on iOS.
+
+### How to build it, if it comes back
+
+- **Its own CoreMIDI connection**, not the host's MIDI out. Find the device by name as the app
+  does (OP-1 / TX-6 / TP-7), with a manual pick in the panel: the plug-in cannot see which port
+  Logic's External Instrument uses.
+- **Timing.** No CoreMIDI on the render thread (`@_noLocks`). The render thread works out each
+  tick's time from the host timeline and hands it to a sender thread through a lock-free ring.
+  The sender sends each tick with a **CoreMIDI timestamp a little in the future**, so macOS
+  delivers it on time. The experiment used a plain `DispatchSourceTimer`, hence 35.8 rather than 36.
+- **Transport:** start/stop/continue and song position as Logic plays and stops.
+- **User setup:** Logic's own clock to that device off (or it gets two clocks), the device in
+  MIDI sync, and only **one** instance sending clock to a device: an explicit per-instance "send
+  clock to device" switch, off by default.
+- **Trade-off:** a tempo LFO makes the device drift against Logic's timeline on purpose, so the
+  OP-1's tape no longer lines up with Logic's bars. Say so in the panel.
+- **Params:** adding tempo (or a TP-7 transport entry) back shifts every param index after it:
+  bump the state version and migrate, as `LfoStateMigration.param(fromVersion:…)` did for the
+  removal. The TP-7's direction, play and play/stop would need the same direct connection plus
+  the plug-in's own transport state (start vs continue, tape direction, the CC 18 resync).
+- Commercial plug-ins sell exactly this capability, e.g. omniCLOCK (rapidflow.shop), which clocks
+  hardware from a DAW, Logic included. How they route it was not checked: the page was rate-limited.
+
+### The experiment (removed, kept here)
+
+Added to `OP1LFOHeroAudioUnit.swift` under `#if DEBUG`, started from `allocateRenderResources`;
+`log stream --predicate 'category == "experiment"'` shows what it found, and
+`tools/midi/clockrate` on the destination measures the rate.
+
+```swift
+import CoreMIDI
+import os
+
+final class DirectClockExperiment: @unchecked Sendable {
+    static let shared = DirectClockExperiment()
+    private let log = Logger(subsystem: "com.andrewralon.op1-lfo-hero", category: "experiment")
+    private var client = MIDIClientRef()
+    private var port = MIDIPortRef()
+    private var timer: DispatchSourceTimer?
+
+    func start() {
+        guard timer == nil else { return }
+        let c = MIDIClientCreateWithBlock("op1 lfo hero clock" as CFString, &client) { _ in }
+        let p = MIDIOutputPortCreate(client, "clock" as CFString, &port)
+        var dest = MIDIEndpointRef()
+        for i in 0..<MIDIGetNumberOfDestinations() {
+            let d = MIDIGetDestination(i)
+            var cf: Unmanaged<CFString>?
+            MIDIObjectGetStringProperty(d, kMIDIPropertyDisplayName, &cf)
+            if ((cf?.takeRetainedValue() as String?) ?? "").contains("IAC Driver Bus 1") { dest = d }
+        }
+        guard c == noErr, p == noErr, dest != 0 else { return }
+        let t = DispatchSource.makeTimerSource(flags: .strict, queue: .global(qos: .userInteractive))
+        var sent = 0
+        let port = self.port
+        t.schedule(deadline: .now(), repeating: 60.0 / (90 * 24), leeway: .nanoseconds(0))   // 90 bpm
+        t.setEventHandler { [log] in
+            var list = MIDIPacketList()
+            let pkt = MIDIPacketListInit(&list)
+            var byte: UInt8 = 0xF8
+            _ = MIDIPacketListAdd(&list, MemoryLayout<MIDIPacketList>.size, pkt, 0, 1, &byte)
+            let r = MIDISend(port, dest, &list)
+            sent += 1
+            if sent == 1 || sent % 360 == 0 { log.notice("sent \(sent) status=\(r)") }
+            if sent >= 15 * 36 { t.cancel() }   // 15 s
+        }
+        timer = t
+        t.resume()
+    }
+}
+```
+
+## Ableton Live: MIDI out of a VST3 plug-in (2026-12-02 / 2026-12-03)
+
+Measured in Live 12.2.7 (Suite) on macOS, with a throwaway JUCE 8.0.6 VST3 instrument
+(`tools/vst3-probe/`, on `feature/ableton-live-vst3`) and `tools/midi/anymidi` /
+`miditimes` as receivers. The plan and decision are in `PLANS.md` ("op1 lfo hero in Ableton Live",
+E1-E8); this section is the evidence.
+
+**Live cannot host the Audio Unit.** Live's plug-in index
+(`~/Library/Application Support/Ableton/Live Database/Live-files-*.db`, table `files`, column
+`device_id`) holds `au:audiofx` and `au:instr` entries and no MIDI-effect type at all, which
+matches `auval -a` minus its `aumi` entries. Live drops `aumi` components. (GeoShred shows up
+only because it also declares an `aumu`.) Ableton's own article says an AU has no MIDI out in
+Live; VST plug-ins may send MIDI to another track.
+
+**Routing through Live loses the channel.** A VST3 instrument's MIDI out, sent to a hardware port
+via a receiver track ("MIDI From" = the track *and the plug-in*, monitor In, "MIDI To" = the
+port), arrives on whatever the "MIDI To" channel chooser says (Ch. 1-16 or MPE, no "All
+Channels"). CCs sent on channels 1-4 arrived as all ch 1, all ch 1 (MPE), and all ch 2 (Ch. 2).
+Live merges channels on internal routing. The port's "Track" output switch (Settings → Link,
+Tempo & MIDI) must be on for it to be listed there.
+
+**A plug-in that opens the CoreMIDI port itself keeps every channel.** Raw `MIDISend` to the
+destination (no JUCE `MidiOutput`, which is not linked in and which forum posts say misbehaves
+from a VST3 in Live): CC 41-44 sent on channels 1-4 arrived on channels 1-4 (IAC, 96 of 96
+messages), and CC 10 (pan) with values 0 / 42 / 84 / 127 on channels 1-4 reached an OP-1 Field over
+USB-C, shown by the OP-1's own monitor as `CONTROL 01 10 0` … `CONTROL 04 10 127`. The port's
+"Track" switch in Live was off, so Live and the plug-in did not both write to it.
+
+**A VST3 instrument needs an event (MIDI) input bus or Live refuses it** ("plugin has instrument
+category, but no valid event input bus", in Live's `Log.txt`). JUCE: `acceptsMidi()` true and
+`NEEDS_MIDI_INPUT TRUE`, even if the plug-in ignores its input.
+
+**Host sync works.** `getPlayHead()->getPosition()` gives bpm, ppq and playing in Live. A CC on
+every 16th of the playhead came out at 125.00 ms spacing at 120 bpm with no skipped or repeated
+16th, and nothing was sent while stopped.
+
+**Timing of a direct send (receiver: IAC, mach time stamped on arrival; 120 bpm, 48 kHz):**
+
+| Live buffer | Live's output latency | send "now": spacing sd | timestamped: spacing sd | timestamped lands … vs Live-routed |
+|---|---|---|---|---|
+| 128 | 4.92 ms | 0.92 ms | 0.13 ms | 3.67 ms early |
+| 512 | 12.9 ms | 4.81 ms | 0.04 ms | 11.6 ms early |
+| 1024 | 23.6 ms | 7.45 ms | 0.05 ms | 22.2 ms early |
+
+- **Always timestamp the send** (`MIDISend` with `mach_absolute_time()` + the event's sample
+  offset in ns, converted to mach ticks). Sending from `processBlock` with timestamp 0 is
+  quantised to the audio block, so its jitter grows with the buffer (up to 7.5 ms sd at 1024).
+  The timestamped send is as steady as Live's own routing (sd at most 0.13 ms), and the IAC driver
+  honours the future timestamp.
+- **The gap to Live's routed MIDI is Live's own output-latency compensation**, not a cost of the
+  direct send: it is the output latency shown in Live's settings less about 1.3 ms at all three
+  sizes. Live delays its routed MIDI so it lines up with its audio; a direct send is not delayed,
+  so it lands that much early relative to Live's audio. The plug-in cannot read the host's
+  output latency, so exact alignment with Live's audio would need a user-set offset. For CC
+  automation to a hardware device it does not matter. The "about 11 ms" in the JUCE forum posts
+  is probably this effect seen from the other side.
+- Receivers: `tools/midi/miditimes <device> [seconds]` compares the paths from the same 16th
+  (matched by value) and reports spacing and relative offset.
+
+**The USB driver honours a future timestamp (OP-1 Field over USB-C, `tools/midi/futuresend`).**
+Four CC 10 (pan) values on channel 1 (20, 40, 60, 80) were handed to CoreMIDI in one call,
+timestamped 3, 6, 9 and 12 s ahead. The OP-1's own MIDI monitor showed them one at a time,
+about 3 s apart (read by eye, so the spacing is not measured to the millisecond), in order, then
+the restore (pan 64 on channels 1-4) that was sent with timestamp 0. So the Apple USB MIDI
+driver schedules by stamp, as the IAC driver does, and the timestamped send the VST3 relies on
+works on real hardware. The OP-1 transmits nothing back, so a machine cannot time it; the USB
+hop is also the same for every route (the plug-in, the app, Live's routing), so it does not
+separate the options.
+
+**Not measured:** the USB driver's own delay to a real device (the receiver was IAC, and the
+OP-1 transmits nothing back); loop, tempo changes and a stop in the middle of a run; the TX-6 and
+TP-7; Max for Live's channel limit (forum reports only, never run here).
+
+## The plug-in's port list: which thread makes the MIDI client (2026-12-04)
+
+In Logic the plug-in never saw a MIDI port that appeared after it loaded: a TP-7 plugged in later (or replugged
+after a power cycle) stayed "no tp-7 port found", and a virtual port made after Logic opened got nothing. With Logic
+closed, a test host loading the same plug-in saw a new port within 0.3 s. While Logic runs, every host on the Mac
+shares Logic's extension process, so the test hosts saw the stale list too.
+
+Why: CoreMIDI keeps a process's list of ports (`MIDIGetNumberOfDestinations` and friends) current through the run
+loop of the thread that made the process's **first** client. A port that appears later is listed only once that run
+loop has run. Logic's extension process keeps its main thread in AppKit's (ViewBridge's) event loop, and a client made
+from a dispatch queue or the main thread there never gets that run loop to run.
+
+Measured with a host whose main thread never runs its run loop, a virtual port made 2 s after start:
+
+| client made | sees the new port |
+|---|---|
+| from a queue, no notify proc (the old plug-in) | no |
+| `MIDIClientCreateWithBlock` | no |
+| from a queue, with a notify proc | no |
+| on a thread of its own that runs its run loop | **yes** |
+| the same, but after another client was made from a queue | no |
+
+So `LfoMidiClient` (in `LfoMidiOut.swift`) makes one client per process on a thread that only runs its run loop,
+before any other CoreMIDI call in that file. In a host that made its own client first (Live), the host's run loop
+keeps the list current; Live hot-plugs fine.
 
 ## Open questions — answer on hardware
 
