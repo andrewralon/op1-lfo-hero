@@ -55,6 +55,14 @@ Print commits since a beta build number: fastlane changelog since:7
 
 Build and upload to TestFlight
 
+### ios metadata
+
+```sh
+[bundle exec] fastlane ios metadata
+```
+
+Upload the iOS text (fastlane/metadata/: description, what's new, keywords, reviewer notes) to the version being prepared. No binary, no screenshots, no submission
+
 ### ios upload_screenshots
 
 ```sh
@@ -92,13 +100,37 @@ Full release: build + upload metadata + screenshots + submit for review
 
 ## Mac
 
+### mac certs
+
+```sh
+[bundle exec] fastlane mac certs
+```
+
+Create or fetch the Mac App Store certificates (Apple Distribution, Mac Installer Distribution) and profiles in match
+
 ### mac beta
 
 ```sh
 [bundle exec] fastlane mac beta
 ```
 
-Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<build> (not yet run)
+Build the Mac app with its plug-in, upload it to TestFlight and tag mac-beta/<version>-<build>
+
+### mac upload_screenshots
+
+```sh
+[bundle exec] fastlane mac upload_screenshots
+```
+
+Upload the Mac screenshots (fastlane/screenshots_mac/, from capture_mac_screenshots.sh) to the macOS version, replacing what is there
+
+### mac metadata
+
+```sh
+[bundle exec] fastlane mac metadata
+```
+
+Upload the macOS text (fastlane/metadata_mac/) to the macOS version being prepared. No binary, no screenshots, no submission
 
 ----
 

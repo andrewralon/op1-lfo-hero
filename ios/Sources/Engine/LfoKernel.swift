@@ -126,7 +126,11 @@ enum LfoOutput: Equatable {
     /// `.none` for anything a plug-in must not drive: tempo (the host owns it), transport ops
     /// (an LFO toggling play or record on someone's device), relative encoders (they drift), and
     /// parameters that do not exist on this track.
-    static func compile(spec: ParamSpec, track: Int, profile: DeviceProfile) -> LfoOutput {
+    static func compile(spec: ParamSpec, track requested: Int, profile: DeviceProfile) -> LfoOutput {
+        // A master-only parameter (the TP-7's pitch bend, the TX-6's fx buses) has no per-track binding: it drives
+        // the master whatever track the slot says, as the app does (it switches the master on for such a
+        // parameter). Without this it was silently dead on any other track.
+        let track = spec.isMasterOnly ? 0 : requested
         guard spec.lfoTargetable, track >= 0, track <= profile.trackCount else { return .none }
         if track > 0, let tracks = spec.availableTracks, !tracks.contains(track) { return .none }
         guard let binding = profile.binding(spec, track: track) else { return .none }
@@ -641,7 +645,9 @@ struct LfoKernel: ~Copyable {
 /// Parameter addresses as saved in host projects and presets. Renumbering one silently rewires
 /// every saved Logic project that uses the plug-in.
 enum LfoParamAddress {
-    static let device: UInt64      = 0   // index into LfoParamTable.devices
+    /// The device menu: an index into LfoParamTable.devices, or `autoChoice` (state version 6): follow whichever
+    /// device is connected. The device actually driven is `activeDevice`.
+    static let device: UInt64      = 0
     static let clockMode: UInt64   = 1   // LfoClockSettings.Choice (state version 2)
     static let clockRatio: UInt64  = 2   // index into LfoClockSettings.ratios (state version 2)
     static let fixedBpm: UInt64    = 3
@@ -651,6 +657,34 @@ enum LfoParamAddress {
     /// into `LfoParamNames.fixedUnits` (2, 4, 8, 16).
     static let fixedBeats: UInt64  = 6
     static let fixedUnit: UInt64   = 7
+    /// The engine's own, never published or saved: the device in use (the device menu's choice, or under "auto" the
+    /// connected one), and which devices are connected (a bit mask the plug-in's MIDI out reports: bit d = device d).
+    /// The panel reads `activeDevice` to show that device's LFOs.
+    static let activeDevice: UInt64 = 8
+    static let foundDevices: UInt64 = 9
+
+    /// How many devices the plug-in knows: LfoParamTable.devices.count, as a literal, which the render path can
+    /// read (a test keeps the two equal). Adding a device means a new block of LFOs (`blockBase`), its param list in
+    /// `LfoParamDescriptors`, and a state version bump.
+    static let deviceCount = 3
+    /// The device menu's "auto" value: after the devices, so each device's index keeps its meaning.
+    static let autoChoice = 3
+
+    /// The device to drive. A device chosen by hand is that device. Under "auto" it is the current one while that
+    /// is connected, else the first connected one, else the current one (nothing changes while nothing is plugged
+    /// in). One rule for every host.
+    @inline(__always)
+    static func resolveDevice(choice: Int, found: UInt32, current: Int) -> Int {
+        if choice >= 0 && choice < deviceCount { return choice }
+        let cur = min(max(current, 0), deviceCount - 1)
+        if found == 0 || found & (UInt32(1) << UInt32(cur)) != 0 { return cur }
+        var d = 0
+        while d < deviceCount {
+            if found & (UInt32(1) << UInt32(d)) != 0 { return d }
+            d += 1
+        }
+        return cur
+    }
 
     static let slotBase: UInt64   = 100
     static let slotStride: UInt64 = 20
@@ -670,6 +704,8 @@ enum LfoParamAddress {
         static let invert: UInt64   = 7
         static let mode: UInt64     = 8   // LfoSlot.loop / .oneShotOnPlay / .oneShotOnNote
         // 9 is reserved.
+        // Offsets 10 and 11 were the TX-6's and TP-7's param before each device had its own LFOs (state version 5):
+        // no longer published, kept only to read a saved state (`LfoStateMigration`).
         static let paramTX6: UInt64 = 10  // index into the TX-6 profile's `params`
         static let paramTP7: UInt64 = 11  // index into the TP-7 profile's `params`
 
@@ -680,10 +716,40 @@ enum LfoParamAddress {
         }
     }
 
-    static func slot(_ s: Int, _ offset: UInt64) -> UInt64 { slotBase + UInt64(s) * slotStride + offset }
+    /// How many addresses one device's block of slots takes.
+    static let blockSize: UInt64 = UInt64(LfoKernel.capacity) * slotStride
+
+    /// Where device `d`'s block of LFOs starts (LfoParamTable.devices order). **Each device has its own set of
+    /// LFOs**, saved and restored independently. The OP-1's is the original block, so a saved state keeps its
+    /// meaning; the TX-6's and the TP-7's were added with state version 5. A function, not an array: the render
+    /// path uses it.
+    @inline(__always)
+    static func blockBase(_ d: Int) -> UInt64 { slotBase + UInt64(min(max(d, 0), deviceCount - 1)) * blockStride }
+    /// Between the starts of two devices' blocks (100, 300, 500): room for a block (`blockSize`) and its growth.
+    static let blockStride: UInt64 = 200
+
+    /// A slot's address in device `device`'s block (the OP-1's by default).
+    static func slot(_ s: Int, _ offset: UInt64, device: Int = 0) -> UInt64 {
+        blockBase(device) + UInt64(s) * slotStride + offset
+    }
+
+    /// Which device's block an address is in, and its slot and field; nil for a global or an unused address.
+    @inline(__always)
+    static func locate(_ address: UInt64) -> (device: Int, slot: Int, field: UInt64)? {
+        var d = 0
+        while d < deviceCount {
+            let base = blockBase(d)
+            if address >= base && address < base + blockSize {
+                let rel = address - base
+                return (d, Int(rel / slotStride), rel % slotStride)
+            }
+            d += 1
+        }
+        return nil
+    }
 
     /// One past the highest address in use; sizes the raw value store.
-    static let count = Int(slotBase + UInt64(LfoKernel.capacity) * slotStride)
+    static let count = Int(slotBase + UInt64(deviceCount - 1) * blockStride + blockSize)
 }
 
 // MARK: - Table
@@ -883,34 +949,45 @@ enum LfoParamDefaults {
 
     static func value(_ address: UInt64) -> Float {
         switch address {
-        case LfoParamAddress.device:      return 0          // op1
+        case LfoParamAddress.device:      return Float(LfoParamAddress.autoChoice)   // follow the connected device
         case LfoParamAddress.clockMode:   return 0          // project (LfoClockSettings.Choice)
         case LfoParamAddress.clockRatio:  return Float(LfoClockSettings.defaultRatioIndex)   // × 1
         case LfoParamAddress.fixedBpm:    return 120
         case LfoParamAddress.whenStopped: return 0          // silent
-        case LfoParamAddress.onStop:      return 0          // hold
+        case LfoParamAddress.onStop:      return 1          // reset: each parameter's neutral value, else the LFO's centre
         case LfoParamAddress.fixedBeats:  return 4          // 4/4
         case LfoParamAddress.fixedUnit:   return 1
         default: break
         }
-        guard address >= LfoParamAddress.slotBase,
-              address < LfoParamAddress.slotBase + UInt64(LfoKernel.capacity) * LfoParamAddress.slotStride
-        else { return 0 }
-        let rel = address - LfoParamAddress.slotBase
-        let slot = Int(rel / LfoParamAddress.slotStride)
-        let field = rel % LfoParamAddress.slotStride
+        guard let located = LfoParamAddress.locate(address) else { return 0 }
+        let slot = located.slot
+        let field = located.field
+        // The TX-6's and the TP-7's sets start with every LFO off, so plugging one in moves nothing until you ask.
+        if located.device != 0 {
+            switch field {
+            case LfoParamAddress.Slot.on:     return 0
+            case LfoParamAddress.Slot.track:  return 1
+            case LfoParamAddress.Slot.param:  return firstDrivable(located.device)
+            case LfoParamAddress.Slot.wave:   return Float(LfoWave.allCases.firstIndex(of: .sine) ?? 0)
+            case LfoParamAddress.Slot.rate:   return 6
+            case LfoParamAddress.Slot.center: return 49
+            case LfoParamAddress.Slot.depth:  return 20
+            default:                          return 0
+            }
+        }
         let op1 = LfoParamTable.params[0]
         let index = { (id: String) in Float(op1.firstIndex { $0.id == id } ?? 0) }
-        // (on, param, center, depth, invert) per slot; the rest share track 1, sine, rate "2".
+        // (on, param, center, depth, invert) per slot; the rest share track 1, sine, rate "2". An untouched slot is
+        // centred on 49: the middle of the 0-99 display (CC 64, flat on the OP-1's own scale, shows as 49).
         let preset: [(Float, Float, Float, Float, Float)] = [
             (1, index("par 1"), 84, 15, 0),   // 84 + 15 = 99: the top of the range, never past it
             (1, index("par 3"), 84, 15, 1),
             (1, index("par 2"), 35, 20, 1),
-            (0, index("par 4"), 50, 20, 0),
-            (0, index("fx 1"), 50, 20, 0),
-            (0, index("fx 2"), 50, 20, 0),
-            (0, index("fx 3"), 50, 20, 0),
-            (0, index("fx 4"), 50, 20, 0),
+            (0, index("par 4"), 49, 20, 0),
+            (0, index("fx 1"), 49, 20, 0),
+            (0, index("fx 2"), 49, 20, 0),
+            (0, index("fx 3"), 49, 20, 0),
+            (0, index("fx 4"), 49, 20, 0),
         ]
         let p = preset[min(slot, preset.count - 1)]
         switch field {
@@ -930,6 +1007,36 @@ enum LfoParamDefaults {
 }
 
 // MARK: - Render core
+
+/// One host event going into a render call, in a form that needs no host API: a parameter change
+/// or an incoming MIDI message. The Audio Unit converts its `AURenderEvent` list into these
+/// (`LfoRenderCore.render(sampleTime:timing:events:)`); another host's shell fills them directly
+/// (`render(sampleTime:timing:inEvents:count:)`), so the engine itself is host-neutral.
+struct LfoInEvent: Equatable {
+    static let kindParameter: UInt8 = 0
+    static let kindMIDI: UInt8 = 1
+
+    var kind: UInt8 = kindParameter
+    /// MIDI only: the absolute host sample time, "immediate" already resolved to a buffer offset.
+    var sampleTime: Int64 = 0
+    /// Parameter only: the frozen address (`LfoParamAddress`) and the new value.
+    var address: UInt64 = 0
+    var value: Float = 0
+    /// MIDI only: the message (at most three bytes), as passed through.
+    var length: UInt8 = 0
+    var status: UInt8 = 0
+    var data1: UInt8 = 0
+    var data2: UInt8 = 0
+
+    static func parameter(_ address: UInt64, _ value: Float) -> LfoInEvent {
+        LfoInEvent(kind: kindParameter, address: address, value: value)
+    }
+
+    static func midi(at sampleTime: Int64, length: Int, _ status: UInt8, _ data1: UInt8, _ data2: UInt8) -> LfoInEvent {
+        LfoInEvent(kind: kindMIDI, sampleTime: sampleTime, length: UInt8(min(max(length, 0), 3)),
+                   status: status, data1: data1, data2: data2)
+    }
+}
 
 /// One MIDI message leaving the plug-in, at an absolute host sample time.
 struct LfoOutEvent: Equatable {
@@ -979,9 +1086,13 @@ struct LfoRenderCore: ~Copyable {
 
     static let kernelCapacity = 1024
     static let outCapacity = 2048
+    /// Host events per buffer the Audio Unit path can convert (never expected to fill; counted).
+    static let inCapacity = 2048
     private(set) var outCount = 0
     /// Events that did not fit in this buffer's output (never expected; counted, not allocated).
     private(set) var dropped = 0
+    /// Host events the Audio Unit path could not convert for lack of room (never expected; counted).
+    private(set) var inDropped = 0
 
     private let raw: UnsafeMutablePointer<Float>          // render thread's parameter values
     private let mirror: UnsafeMutablePointer<Float>       // latest value from either side, for hosts/UI
@@ -993,6 +1104,7 @@ struct LfoRenderCore: ~Copyable {
     private let mailboxAny: UnsafeMutablePointer<Bool>
     private let kernelEvents: UnsafeMutablePointer<LfoKernelEvent>
     let out: UnsafeMutablePointer<LfoOutEvent>
+    private let inBuf: UnsafeMutablePointer<LfoInEvent>   // the AU path's converted host events
     /// Written at the end of every render for the plug-in panel; read with `displaySnapshot()`.
     /// Layout: [0] LFO beat, [1] LFO bpm, [2] running (0/1), [3 + slot] last value as 0…1 or −1.
     private let display: UnsafeMutablePointer<Double>
@@ -1015,6 +1127,7 @@ struct LfoRenderCore: ~Copyable {
         mailboxAny = .allocate(capacity: 1); mailboxAny.initialize(to: false)
         kernelEvents = .allocate(capacity: Self.kernelCapacity)
         out = .allocate(capacity: Self.outCapacity)
+        inBuf = .allocate(capacity: Self.inCapacity)
         display = .allocate(capacity: Self.displayCount)
         display.initialize(repeating: 0, count: Self.displayCount)
     }
@@ -1022,7 +1135,7 @@ struct LfoRenderCore: ~Copyable {
     deinit {
         raw.deallocate(); mirror.deallocate(); mailbox.deallocate(); mailboxFlags.deallocate()
         dirty.deallocate(); mailboxLock.deallocate(); mailboxAny.deallocate()
-        kernelEvents.deallocate(); out.deallocate(); display.deallocate()
+        kernelEvents.deallocate(); out.deallocate(); inBuf.deallocate(); display.deallocate()
     }
 
     // MARK: Any thread
@@ -1030,8 +1143,16 @@ struct LfoRenderCore: ~Copyable {
     /// A parameter set outside the render call (the plug-in's UI, a host's `setValue`).
     /// Blocks briefly on the mailbox lock — never call from the render thread.
     func set(_ address: UInt64, _ value: Float) {
-        guard Int(address) < LfoParamAddress.count else { return }
+        guard Int(address) < LfoParamAddress.count, address != LfoParamAddress.activeDevice else { return }
         mirror[Int(address)] = value
+        if address == LfoParamAddress.device || address == LfoParamAddress.foundDevices {
+            // So the panel shows the device in use at once, even before the next render (the render thread then
+            // resolves it the same way from the same values).
+            let a = Int(LfoParamAddress.activeDevice)
+            mirror[a] = Float(LfoParamAddress.resolveDevice(
+                choice: Int(mirror[Int(LfoParamAddress.device)].rounded()),
+                found: UInt32(max(0, mirror[Int(LfoParamAddress.foundDevices)])), current: Int(mirror[a].rounded())))
+        }
         os_unfair_lock_lock(mailboxLock)
         mailbox[Int(address)] = value
         mailboxFlags[Int(address)] = true
@@ -1042,7 +1163,7 @@ struct LfoRenderCore: ~Copyable {
     /// The latest value of a parameter, whichever side set it. A racy read of an aligned Float,
     /// which is atomic on every Apple CPU; at worst it is one buffer old.
     func value(_ address: UInt64) -> Float {
-        Int(address) < LfoParamAddress.count ? mirror[Int(address)] : 0
+        return Int(address) < LfoParamAddress.count ? mirror[Int(address)] : 0
     }
 
     /// What the panel draws: the LFO clock and each slot's last output. Racy reads of aligned
@@ -1057,30 +1178,66 @@ struct LfoRenderCore: ~Copyable {
 
     // MARK: Render thread
 
-    /// Process one buffer. `events` is the host's render event list (parameter changes and
-    /// incoming MIDI, in time order). Afterwards `out[0..<outCount]` holds the MIDI to send:
-    /// the incoming MIDI passed through, and the LFO messages, merged in time order.
+    /// Process one buffer for the Audio Unit. `events` is the host's render event list (parameter
+    /// changes and incoming MIDI, in time order); it is converted to `LfoInEvent`s in a fixed
+    /// buffer and rendered by the host-neutral path below. Afterwards `out[0..<outCount]` holds
+    /// the MIDI to send: the incoming MIDI passed through, and the LFO messages, merged in time
+    /// order.
     @_noLocks
     mutating func render(sampleTime: Int64, timing: LfoHostTiming,
                          events: UnsafePointer<AURenderEvent>?) {
-        outCount = 0
-        drainMailbox()
-        var noteOn = false
-
-        // Parameter events. Applied at the start of the buffer, not at their sample offset:
-        // a parameter here is a setting, not audio, so sub-buffer timing does not matter.
+        var n = 0
         var e = events
         while let ev = e {
             switch ev.pointee.head.eventType {
             case .parameter, .parameterRamp:
-                apply(ev.pointee.parameter.parameterAddress, ev.pointee.parameter.value)
+                if n < Self.inCapacity {
+                    inBuf[n] = LfoInEvent.parameter(ev.pointee.parameter.parameterAddress, ev.pointee.parameter.value)
+                    n += 1
+                } else { inDropped += 1 }
             case .MIDI:
-                let m = ev.pointee.MIDI
-                if m.length >= 3, m.data.0 & 0xF0 == 0x90, m.data.2 > 0 { noteOn = true }
+                if n < Self.inCapacity {
+                    let m = ev.pointee.MIDI
+                    inBuf[n] = LfoInEvent.midi(at: Self.absolute(m.eventSampleTime, sampleTime),
+                                               length: Int(m.length), m.data.0, m.data.1, m.data.2)
+                    n += 1
+                } else { inDropped += 1 }
             default:
                 break
             }
             e = UnsafePointer(ev.pointee.head.next)
+        }
+        renderEvents(sampleTime: sampleTime, timing: timing, events: UnsafePointer(inBuf), count: n)
+    }
+
+    /// Process one buffer for any other host. `inEvents` (`count` of them, in time order) are the
+    /// parameter changes and incoming MIDI; MIDI sample times are absolute, like `sampleTime`.
+    /// Afterwards `out[0..<outCount]` is as above.
+    @_noLocks
+    mutating func render(sampleTime: Int64, timing: LfoHostTiming,
+                         inEvents: UnsafePointer<LfoInEvent>?, count: Int) {
+        renderEvents(sampleTime: sampleTime, timing: timing, events: inEvents, count: count)
+    }
+
+    @_noLocks
+    private mutating func renderEvents(sampleTime: Int64, timing: LfoHostTiming,
+                                       events: UnsafePointer<LfoInEvent>?, count: Int) {
+        outCount = 0
+        drainMailbox()
+        let n = events == nil ? 0 : (count < 0 ? 0 : count)
+        var noteOn = false
+
+        // Parameter events. Applied at the start of the buffer, not at their sample offset:
+        // a parameter here is a setting, not audio, so sub-buffer timing does not matter.
+        var i = 0
+        while i < n {
+            let ev = events.unsafelyUnwrapped[i]
+            if ev.kind == LfoInEvent.kindParameter {
+                apply(ev.address, ev.value)
+            } else if ev.length >= 3, ev.status & 0xF0 == 0x90, ev.data2 > 0 {
+                noteOn = true
+            }
+            i += 1
         }
         rebuild()
         // A note anywhere in this buffer starts the on-note one-shots (from the buffer's first
@@ -1094,21 +1251,23 @@ struct LfoRenderCore: ~Copyable {
 
         // Merge incoming MIDI (pass-through) with the kernel's events, both already in order.
         var k = 0
-        e = events
+        var m = 0
         while true {
             // Next incoming MIDI event, skipping everything else.
-            while let ev = e, ev.pointee.head.eventType != .MIDI { e = UnsafePointer(ev.pointee.head.next) }
-            let inTime: Int64? = e.map { Self.absolute($0.pointee.MIDI.eventSampleTime, sampleTime) }
-            let kTime: Int64? = k < sink.count ? sampleTime + Int64(kernelEvents[k].offset) : nil
-            if inTime == nil && kTime == nil { break }
-            if let t = inTime, kTime == nil || t <= kTime! {
-                let m = e!.pointee.MIDI
-                push(LfoOutEvent(sampleTime: t, length: UInt8(min(Int(m.length), 3)),
-                                 status: m.data.0, data1: m.data.1, data2: m.data.2))
-                e = UnsafePointer(e!.pointee.head.next)
+            while m < n, events.unsafelyUnwrapped[m].kind != LfoInEvent.kindMIDI { m += 1 }
+            let haveIn = m < n
+            let haveK = k < sink.count
+            if !haveIn && !haveK { break }
+            let inTime: Int64 = haveIn ? events.unsafelyUnwrapped[m].sampleTime : 0
+            let kTime: Int64 = haveK ? sampleTime + Int64(kernelEvents[k].offset) : 0
+            if haveIn && (!haveK || inTime <= kTime) {
+                let ev = events.unsafelyUnwrapped[m]
+                push(LfoOutEvent(sampleTime: inTime, length: ev.length,
+                                 status: ev.status, data1: ev.data1, data2: ev.data2))
+                m += 1
             } else {
                 let ke = kernelEvents[k]
-                push(LfoOutEvent(sampleTime: kTime!, length: 3,
+                push(LfoOutEvent(sampleTime: kTime, length: 3,
                                  status: ke.status, data1: ke.data1, data2: ke.data2))
                 k += 1
             }
@@ -1168,17 +1327,39 @@ struct LfoRenderCore: ~Copyable {
 
     private mutating func apply(_ address: UInt64, _ value: Float) {
         let a = Int(address)
-        guard a >= 0, a < LfoParamAddress.count else { return }
+        // The device in use is the engine's own: worked out here, never set from outside.
+        guard a >= 0, a < LfoParamAddress.count, address != LfoParamAddress.activeDevice else { return }
         raw[a] = value
         mirror[a] = value
         if address < LfoParamAddress.slotBase {
             globalsDirty = true
-            if address == LfoParamAddress.device { markAllSlotsDirty() }
-        } else {
-            let slot = Int((address - LfoParamAddress.slotBase) / LfoParamAddress.slotStride)
-            if slot < LfoKernel.capacity { dirty[slot] = true }
+            if address == LfoParamAddress.device || address == LfoParamAddress.foundDevices { resolveDevice() }
+        } else if let loc = LfoParamAddress.locate(address), loc.slot < LfoKernel.capacity {
+            // Only the active device's LFOs are built; another device's set waits in `raw` until it is selected
+            // (a device change marks every slot).
+            if loc.device == activeDevice { dirty[loc.slot] = true }
         }
     }
+
+    /// The device in use, from the device menu and the connected devices (`LfoParamAddress.resolveDevice`). A change
+    /// rebuilds every slot from that device's own LFOs.
+    private mutating func resolveDevice() {
+        let a = Int(LfoParamAddress.activeDevice)
+        let current = activeDevice
+        let next = LfoParamAddress.resolveDevice(choice: index(LfoParamAddress.device),
+                                                 found: UInt32(max(0, raw[Int(LfoParamAddress.foundDevices)])),
+                                                 current: current)
+        raw[a] = Float(next)
+        mirror[a] = Float(next)
+        if next != current { markAllSlotsDirty() }
+    }
+
+    /// The device in use, for the render thread (the MIDI out sends to its port).
+    var activeDeviceIndex: Int { activeDevice }
+
+    /// The device in use (always a valid index).
+    @inline(__always)
+    private var activeDevice: Int { min(max(index(LfoParamAddress.activeDevice), 0), LfoParamAddress.deviceCount - 1) }
 
     private func markAllSlotsDirty() {
         var i = 0
@@ -1210,16 +1391,17 @@ struct LfoRenderCore: ~Copyable {
         // Without host transport, free-run regardless of the setting.
         kernel.clock.whenStopped = (!hostHasTransport || flag(LfoParamAddress.whenStopped)) ? .freeRun : .silent
 
-        let device = index(LfoParamAddress.device)
+        let device = activeDevice
+        let block = LfoParamAddress.blockBase(device)   // the active device's own LFOs
         var i = 0
         while i < LfoKernel.capacity {
             if dirty[i] {
                 dirty[i] = false
-                let base = LfoParamAddress.slotBase + UInt64(i) * LfoParamAddress.slotStride
+                let base = block + UInt64(i) * LfoParamAddress.slotStride
                 kernel.setSlot(i, table.slot(
                     device: device,
                     track: index(base + LfoParamAddress.Slot.track),
-                    param: index(base + LfoParamAddress.Slot.param(forDevice: device)),
+                    param: index(base + LfoParamAddress.Slot.param),
                     wave: index(base + LfoParamAddress.Slot.wave),
                     rate: index(base + LfoParamAddress.Slot.rate) + 1,
                     centerDisplay: kRound(Double(raw[Int(base + LfoParamAddress.Slot.center)])),

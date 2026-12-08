@@ -72,18 +72,19 @@ struct DarkButton: ButtonStyle {
     }
 }
 
-#if os(iOS)   // size classes are iOS-only; the macOS plug-in (which shares this file) has no use for it
 /// Light capsule used for the settings / help action buttons ("start tutorial", "reset to
 /// defaults"). One style so the same button looks the same wherever it appears.
 struct CapsuleButtonStyle: ButtonStyle {
-    /// Capsule color. The label stays the dark background color either way.
+    /// Capsule color.
     var fill: Color = C.text
+    /// Label color: the dark background color, except on a fill too dark for it (white on red).
+    var label: Color = C.bg
     @Environment(\.horizontalSizeClass) private var hSize
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: hSize == .regular ? 15 : 13, weight: .semibold))
-            .foregroundColor(C.bg)
+            .foregroundColor(label)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 20)
@@ -92,7 +93,6 @@ struct CapsuleButtonStyle: ButtonStyle {
             .clipShape(Capsule())
     }
 }
-#endif
 
 // Section divider with uppercase label (matches desktop panel separators)
 struct SectionDivider: View {

@@ -30,8 +30,13 @@ the final UI.
       a minor bump, a fix-only release is a patch.
 
 ## 2. Version numbers
-- [ ] `MARKETING_VERSION` in `ios/op1-lfo-hero.xcodeproj/project.pbxproj` — **two places** (Debug and
-      Release). The help sheet's version label reads it.
+- [ ] `MARKETING_VERSION` in `ios/op1-lfo-hero.xcodeproj/project.pbxproj`: **every target, Debug and
+      Release** (the iOS app, the iOS plug-in, the Mac app, the Mac plug-in: eight places). **iOS and
+      Mac always carry the same version** (decided 2026-12-01; both went to 1.2.0 together), and an
+      extension must match its app. The help sheet's version label reads it. `grep MARKETING_VERSION`
+      in the project file should show one value only.
+- [ ] The plug-in's `version` integer in `ios/AUExtension/Info.plist` (`major << 16 | minor << 8 |
+      patch`; 1.2.0 = 66048). Both plug-ins share that file, so it follows the same version.
 - [ ] Do **not** bump `CURRENT_PROJECT_VERSION`. The `beta` and `release` lanes ask App Store Connect
       for the last build and pass the next number as an xcarg, so the local value cannot drift.
 
@@ -116,26 +121,31 @@ git worktree does not have it: load it from the main checkout without printing i
 
 ## 8. Mac app and plug-in
 The Mac app (`OP1LFOHeroMac`, the container for the Logic plug-in) shares the iOS app's App Store
-record: same bundle ID, one purchase (universal purchase). It still has its **own** version, build
-numbers, TestFlight builds, screenshots, description and review, so it can ship on its own
-schedule. `CLAUDE.md` ("Audio Unit plug-in") has the build, `auval` and Logic details.
+record: same bundle ID, one purchase (universal purchase). App Store Connect keeps a separate
+macOS version, build numbers, TestFlight builds, screenshots, description and review, but the
+**version number is always the same as iOS's** (section 2): when one platform ships, the other
+ships the same version, even with no changes of its own. `CLAUDE.md` ("Audio Unit plug-in") has the build, `auval` and Logic details.
 
 ### Once, before the first Mac release
-- [ ] Developer portal: register the iOS extension's App ID `com.andrewralon.op1-lfo-hero.au`, then
+- [x] Developer portal: register the iOS extension's App ID `com.andrewralon.op1-lfo-hero.au`, then
       `cd ios && fastlane ios certs` (not read-only) so `match` creates its profiles. **The next iOS
       release needs this too**: the iOS app now embeds the extension, and `fastlane ios beta` runs
       `match` read-only. (The Mac targets sign automatically; Xcode creates their profiles.)
-- [ ] App Store Connect → the app → add the **macOS** platform to the existing record.
-- [ ] Pricing and Availability: turn off "iPhone and iPad apps on Apple silicon Macs", so a Mac
+      Done 2026-12-01: registered through the App Store Connect API (platform universal, no
+      capabilities), and the `.au` development and App Store profiles are in match.
+- [x] App Store Connect → the app → add the **macOS** platform to the existing record.
+      Done 2026-12-02 through the API (`Spaceship::ConnectAPI.post_app_store_version`, platform
+      `MAC_OS`, `versionString` 1.2.0): it shows as "Prepare for Submission", invisible to customers
+      until submitted, approved and released. (Spaceship's `App` has no `create_version!`.)
+- [x] Pricing and Availability: turn off "iPhone and iPad apps on Apple silicon Macs", so a Mac
       never gets the iPad build (a second copy of the same plug-in codes) next to the Mac one.
+      Done 2026-12-05.
 - [ ] Decide whether the iOS plug-in ships in the next iOS release. It is in the iOS app on this
       branch but untested on the iPad (`notes/PLANS.md` 2.7, 3.1, 3.3).
 
 ### Every Mac release
-- [ ] `MARKETING_VERSION` of `OP1LFOHeroMac` **and** `OP1LFOHeroMacAU`, Debug and Release (four
-      places). The app and its extension must have the same version; the build number comes from
-      the lane, as on iOS.
-- [ ] Bump the `version` integer in `ios/AUExtension/Info.plist` (`major << 16 | minor << 8 | patch`).
+- [ ] The version numbers in section 2 (all targets, the same as iOS, plus the plug-in's `version`
+      integer). The build number comes from the lane, as on iOS.
 - [ ] Nothing frozen changed: component codes, parameter addresses and identifiers, preset order
       (`CLAUDE.md`, "Frozen at the first public release"). If a value's meaning changed, it has a
       migration in `fullState`.
@@ -153,9 +163,12 @@ schedule. `CLAUDE.md` ("Audio Unit plug-in") has the build, `auval` and Logic de
 - [ ] Submit the Mac version in App Store Connect.
 - [ ] The site: say the app store listing covers the mac, in `docs/index.html`.
 
-### Reviewer notes (draft)
-App Review may reject a Mac app that looks like an installer for something else, so say plainly
-where the functionality is:
+### Reviewer notes
+The current ones are in `ios/fastlane/metadata_mac/review_information/notes.txt` (and the iOS ones
+in `metadata/review_information/notes.txt`), gitignored with the contact details; `fastlane mac
+metadata` uploads them. 1.2.0 leads with the full app. The first draft, for a Mac app that was only
+the plug-in's installer (App Review may reject a Mac app that looks like an installer for something
+else, so say plainly where the functionality is):
 
 > op1 lfo hero for Mac is an Audio Unit MIDI effect for Logic Pro. The app installs it and explains
 > how to use it. To see it without any hardware: open the app and click "preview the plug-in's
@@ -164,3 +177,33 @@ where the functionality is:
 > values in the plug-in's window move. The MIDI it generates is meant for a Teenage Engineering
 > OP-1 Field, TX-6 or TP-7 connected by USB, through Logic's External Instrument; the device is
 > not needed to see the plug-in run.
+
+## 9. Ableton Live plug-in (VST3)
+
+Not part of the App Store record: the Mac App Store cannot install into the plug-in folders, so this ships as a
+separate download (a notarized disk image). It carries **the same version number as the apps** (section 2), with
+nothing to bump: `ios/VST3/CMakeLists.txt` reads `MARKETING_VERSION` from the Xcode project and stops if the targets
+disagree. `CLAUDE.md` ("Ableton Live plug-in") has the layout, the frozen items and the traps.
+
+### Once, before the first release
+- [ ] Decide how it is released (`notes/PLANS.md` V7): free or paid, where the image is hosted and sold, the
+      name. **Nothing is announced or linked until this is decided.**
+- [ ] Freeze: the VST3 class ids, `com.andrewralon.op1-lfo-hero.vst3`, the parameter ids and the state format.
+      After the first release a change breaks every saved Live set.
+- [ ] Try the TX-6 and TP-7 in Live (only the OP-1 over USB-C has been tried).
+- [ ] Merge `feature/render-core-neutral-events` (the engine and panel changes the plug-in rests on; the
+      Logic plug-in was re-checked after them) and then the plug-in branch.
+
+### Every release
+- [ ] `cd ios/VST3 && (set -a; source ../fastlane/.env; set +a; ./package.sh)` (the App Store Connect key,
+      loaded in a subshell): it builds, runs Steinberg's validator (expect 47 passed), signs with
+      Developer ID and the hardened runtime, makes the image, notarizes and staples it. The output line
+      must say `source=Notarized Developer ID`.
+- [ ] Open the image on a clean user (or at least not the dev machine's linked copy): install, rescan in Live,
+      add it to a MIDI track, press play, check an OP-1's MIDI monitor, save and reopen a set.
+- [ ] Unlink the dev copy first if testing the real install: `~/Library/Audio/Plug-Ins/VST3/op1 lfo hero.vst3`
+      is a symlink into the build folder on the dev machine, and two copies of one class id confuse Live.
+- [ ] `docs/live.html` says what the release does; link it from `docs/index.html` only now.
+- [ ] Attach the image to the GitHub release; write the version, and what is not tested (TX-6, TP-7), in the notes.
+- [ ] Tag the commit. The retake of the Mac app's screenshots is a separate item: its panel preview now says
+      "stopped" instead of "stopped: press play in your host".

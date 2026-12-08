@@ -14,6 +14,8 @@ stuff it does:
 · loop, one-shot, invert.... and more terms that only audio nerds care about
 · tempo modes: midi sync (app sends clock) & beat sync (op1 sends clock)
 · midi connections over usb-c or bluetooth (ble)
+· a logic pro plug-in (audio unit midi fx) for ipad and mac: logic's tempo and transport drive the lfos
+· runs on the mac too — the same app, one purchase
 
 stuff it doesn't do:
 · include a teenage engineering device - consider it a very expensive upgrade to this app!
@@ -27,8 +29,9 @@ stuff it doesn't do:
 requirements:
 · teenage engineering op-1 field, tx-6 or tp-7 — op-1 original not supported, until proven otherwise
 · iPhone or iPad — iOS 17.6+
-· apple silicon mac — macOS 11 big sur or later
+· mac — macOS 14 sonoma or later
 · usb-c or bluetooth ble for midi connections
+· for the plug-in: logic pro for ipad or logic pro for mac, and a usb-c connection
 
 
 https://andrewralon.github.io/op1-lfo-hero/privacy.html

@@ -1706,7 +1706,7 @@ final class ConnectionStatusTests: XCTestCase {
     func testNothingConnectedStillReportsScanningAndNoDevice() {
         XCTAssertEqual(status(ble: .scanning).label, "scanning…")
         XCTAssertFalse(status(ble: .scanning).isConnected)
-        XCTAssertEqual(status(ble: .notFound).label, "tap to connect a device")
+        XCTAssertEqual(status(ble: .notFound).label, "\(GestureWord.tap) to connect a device")
     }
 
     func testUnmatchedUSBDevicesAreListedWhenNothingIsConnected() {

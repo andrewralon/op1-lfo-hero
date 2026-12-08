@@ -1,0 +1,43 @@
+op-1 field is perfect.... almost. it needs more lfos. so do the tx-6 and tp-7.
+
+op1 lfo hero works with the teenage engineering op-1 field, tx-6 and tp-7. it uses midi magic to create custom lfos, modulating parameters to the beat of your music (or not). pick a thingy to lfo — volume, pan, mute, fx, more exciting words — pick a curve and speed, and let your ears enjoy. make music fun.
+
+on the mac it comes two ways: the full app, and a plug-in for logic pro.
+
+the app:
+· creates external lfos for all tracks (4 on the op-1, 6 on the tx-6 and tp-7) and master
+· did you know you can make a tempo lfo? now you do
+· you can even create lfos for lfos. it's lfos all the way down!
+· a satisfying number of curves
+· picks your device automatically, or choose it yourself in settings
+· sync to the beat or free time (just like op1 speed)
+· loop, one-shot, invert.... and more terms that only audio nerds care about
+· tempo modes: midi sync (app sends clock) & beat sync (op1 sends clock)
+· midi connections over usb-c or bluetooth (ble)
+
+the logic pro plug-in:
+· an audio unit midi fx: logic's tempo and transport drive the lfos
+· sends straight to your device over usb-c, and finds it itself
+· up to 8 lfos per device, each device with its own set, saved with your project
+· automate any of its settings from logic
+· factory presets to start from
+· open the app's help menu for step-by-step setup, or a preview of the plug-in with no device attached
+
+stuff it doesn't do:
+· include a teenage engineering device - consider it a very expensive upgrade to this app!
+· explain the magic of midi or what "lfo" means
+· create sound, record audio, generate melodies, or do anything else remotely useful without a device attached
+· pick the waveform for you — choose your own adventure, bruh
+· fix your timing or inability to carry a tune
+· your laundry
+
+requirements:
+· teenage engineering op-1 field, tx-6 or tp-7 — op-1 original not supported, until proven otherwise
+· mac — macOS 14 sonoma or later
+· usb-c or bluetooth ble for midi connections
+· for the plug-in: logic pro, and a usb-c connection
+· one purchase covers iPhone, iPad and mac
+
+
+https://andrewralon.github.io/op1-lfo-hero/privacy.html
+https://andrewralon.github.io/op1-lfo-hero/support.html

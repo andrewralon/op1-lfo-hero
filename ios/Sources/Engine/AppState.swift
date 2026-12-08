@@ -1,7 +1,9 @@
 import Combine
 import Foundation
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 struct EditorSnapshot: Equatable {
     let param:    ParamSpec
@@ -74,6 +76,14 @@ final class AppState: ObservableObject {
     /// it is set the waveform shows the LFO being set up, not the running ones. A touch rather
     /// than a changed value: pressing a control counts even if it ends up where it started.
     @Published var onDeckTouched = false
+    /// The help and settings sheets. Here rather than in the view that shows them, so the Mac
+    /// app's menus (Help, ⌘,) can open them too. `--uitest-open help|settings` opens one at launch.
+    @Published var showHelp = AppState.launchSheet == "help"
+    @Published var showSettings = AppState.launchSheet == "settings"
+    static var launchSheet: String? {
+        let args = CommandLine.arguments
+        return args.firstIndex(of: "--uitest-open").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+    }
 
     // Displayed lfo range (derived)
     var lfoRange: String {
@@ -83,6 +93,13 @@ final class AppState: ObservableObject {
     }
 
     private var cancellables = Set<AnyCancellable>()
+
+    /// Devices (profile ids) a plug-in instance is sending to right now, on this Mac or iPad. The
+    /// status bar warns when it is the device the app is connected to. See `PluginPresence`.
+    @Published private(set) var pluginSendingDevices: Set<String> = []
+    private let pluginPresence = PluginPresenceMonitor(deviceIds: DeviceRegistry.all.map(\.id))
+    /// Whether a plug-in is driving the device the app is connected to.
+    var pluginSharesDevice: Bool { isConnected && pluginSendingDevices.contains(profile.id) }
 
     // MARK: - Persisted settings
 
@@ -232,6 +249,7 @@ final class AppState: ObservableObject {
     /// Read the saved settings blob from the Keychain, migrating a legacy `UserDefaults` copy in
     /// on the first run after this switch. `UserDefaults` is sandboxed to the app container and
     /// is wiped by an ordinary delete+reinstall; the Keychain is not, so this is a one-way move.
+    /// (On macOS `KeychainStore` itself keeps the blob in `UserDefaults`: see its comment.)
     private func loadSettingsData() -> Data? {
         if let data = KeychainStore.load(account: settingsKey) { return data }
         guard let legacy = UserDefaults.standard.data(forKey: settingsKey) else { return nil }
@@ -526,6 +544,7 @@ final class AppState: ObservableObject {
 
     init() {
         controller = Controller(router: router)
+        pluginPresence.onChange = { [weak self] ids in self?.pluginSendingDevices = ids }
         automation.controller = controller
         // Play (pressed here, or sent by the device) restarts every active LFO from the start of
         // its cycle, so the modulation lines up with the music from the downbeat.
@@ -610,6 +629,9 @@ final class AppState: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // iOS only: a Mac app is never suspended, and keeps sending while another app (Logic)
+        // is in front.
+        #if os(iOS)
         // Suspend master clock timer when backgrounded with no device connected —
         // a connected OP-1 still needs the clock for LFO sync even without tape playing.
         NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
@@ -626,6 +648,7 @@ final class AppState: ObservableObject {
                 self?.clock.resumeMasterTimerIfSuspended()
             }
             .store(in: &cancellables)
+        #endif
 
         // BPM from clock engine
         clock.bpmCallback = { [weak self] newBpm in
@@ -807,6 +830,32 @@ final class AppState: ObservableObject {
             return max(1, Int(secs * max(AppState.minBpm, bpm) * Double(PPQN) / 60.0))
         }
         return RATE_TICKS[lfoRate] ?? (4 * PPQN)
+    }
+
+    /// `--uitest-demo-lfos`: start the two LFOs the App Store screenshots show, as
+    /// `ScreenshotTests` builds them by tapping (the Mac app has no UI tests; its screenshots use
+    /// this). 4-track devices: track 1 volume square, then tracks 2 + 4 (inverted) pan sine;
+    /// 6-track: track 1 volume square, then tracks 3 + 5 (inverted) volume sine.
+    func startScreenshotDemoIfRequested() {
+        guard CommandLine.arguments.contains("--uitest-demo-lfos") else { return }
+        lfoWave = .square
+        lfoRate += 2
+        lfoDepth = 10
+        lfoStart(loop: true)
+        cycleTrack(1); cycleTrack(1)                 // on -> inverted -> off
+        if profile.trackCount <= 4 {
+            cycleTrack(2)
+            cycleTrack(4); cycleTrack(4)             // inverted
+            if let pan = profile.params.first(where: { $0.role == .pan }) { lfoParam = pan }
+            lfoCenter = 50
+        } else {
+            cycleTrack(3)
+            cycleTrack(5); cycleTrack(5)             // inverted
+        }
+        lfoWave = .sine
+        lfoRate += 2
+        lfoDepth = 30
+        lfoStart(loop: true)
     }
 
     func lfoStart(loop: Bool) {

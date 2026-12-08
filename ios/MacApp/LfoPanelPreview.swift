@@ -1,5 +1,4 @@
 import AppKit
-import AudioToolbox
 import SwiftUI
 
 /// The real engine (`LfoRenderCore`) clocked by a timer as if a host were playing at 130 bpm, for
@@ -52,14 +51,17 @@ final class LfoPreviewSource: LfoPanelSource {
     }
 
     func value(_ address: UInt64) -> Float { core.pointee.value(address) }
-    func set(_ address: UInt64, _ value: Float, _ event: AUParameterAutomationEventType) {
+    func set(_ address: UInt64, _ value: Float, _ gesture: LfoGesture) {
         core.pointee.set(address, value)
     }
     func snapshot() -> LfoDisplaySnapshot { core.pointee.displaySnapshot() }
-    var panelStatus: LfoPanelStatus {
-        LfoPanelStatus(alert: snapshot().running ? nil : "stopped: press play in your host",
-                       detail: "preview (no midi out)")
-    }
+    var hostHasTransport: Bool { true }
+    /// As the Mac plug-in, so the preview shows its port menu; nothing is sent (`--set 9=<mask>` pretends devices
+    /// are connected).
+    var sendsMidiDirectly: Bool { true }
+    var midiPortChoice = ""
+    func midiPortNames() -> [String] { LfoMidiOut.portNames() }
+    var midiProblem: String? { "preview (no midi out)" }
 }
 
 /// The preview window's content: the plug-in's panel on the stand-alone engine.
@@ -77,7 +79,7 @@ struct PanelPreviewView: View {
     }
 }
 
-/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped] [--meter 6/8] [--ratio "× 2/3"] [--set <address>=<value> …]`: render the panel off screen, with the
+/// `--panel-snapshot <path.png> [--size 780x460] [--slot 1-8] [--stopped] [--meter 6/8] [--ratio "× 2/3"] [--set <address>=<value> …] [--setup]`: render the panel off screen, with the
 /// engine 5⅓ LFO beats in, write a PNG and quit. For reviewing the layout without a host. The app
 /// is sandboxed, so the PNG usually lands in its container's tmp folder; the path is printed.
 enum PanelSnapshot {
@@ -114,6 +116,7 @@ enum PanelSnapshot {
         if !args.contains("--stopped") { source.advance(hostBeats: 8) }
         let model = LfoPanelModel()
         model.source = source
+        model.showSetup = args.contains("--setup")            // the "?" overlay
         if let k = args.firstIndex(of: "--slot"), k + 1 < args.count, let n = Int(args[k + 1]),
            (1...LfoKernel.capacity).contains(n) {
             model.selected = n - 1

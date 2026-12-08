@@ -102,7 +102,7 @@ private struct BpmScrubber: View {
                     .font(.system(size: m.transportBpmFont, weight: .bold, design: .monospaced))
                     .foregroundColor(C.green)
                     .multilineTextAlignment(.center)
-                    .keyboardType(.decimalPad)
+                    .decimalPadKeyboard()
                     .focused($focused)
                     .onSubmit { commitEdit() }
                     .toolbar {

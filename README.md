@@ -1,30 +1,57 @@
 # op1-lfo-hero
 
-Custom MIDI LFOs (low frequency oscillators) for the Teenage Engineering OP-1 Field synthesizer. Controls per-track volume, pan, mute, FX, LFO parameters, and master FX/compressor parameters with beat-synchronized automation curves. Handles these OP-1 tempo modes:
-1. `BEAT MATCH` aka `op1` (ext clock) -> op1 sends clock to app: used to sync the LFOs
-2. `MIDI SYNC` aka `app` (int clock) -> app sends clock to op1: generates tempo, transport, and tape navigation commands
+Custom MIDI LFOs (low frequency oscillators) for the Teenage Engineering **OP-1 Field**, **TX-6** and
+**TP-7**: beat-synced automation curves for per-track volume, pan, mute and FX, master FX, and even tempo.
 
-![screenshot-1](images/ss-1.png)
+- **iPhone, iPad and Mac app**: one purchase on the
+  [App Store](https://apps.apple.com/us/app/op1-lfo-hero/id6781054996). Connects over USB-C or Bluetooth,
+  sends MIDI clock or follows the device's.
+- **Logic Pro plug-in** (Mac and iPad): an Audio Unit MIDI effect inside the app, so Logic's tempo,
+  time signature and transport drive the LFOs.
+
+Website and support: [andrewralon.github.io/op1-lfo-hero](https://andrewralon.github.io/op1-lfo-hero/).
+
+![the Mac app](images/mac-app.png)
+
+| Path | What it is |
+|---|---|
+| `ios/` | the iPhone, iPad and Mac app (SwiftUI), and the Logic plug-in (`ios/AUExtension/`) |
+| `src/` | the original Python desktop app (PyQt6), kept as a reference; see "Running the App" below |
+| `docs/` | the website, including the [MIDI mapper](https://andrewralon.github.io/op1-lfo-hero/mapper/) for adding devices |
 
 ---
 
-## Logic Pro plug-in (Mac)
+## Logic Pro plug-in
 
 op1 lfo hero also runs inside Logic Pro as an Audio Unit MIDI effect, so the LFOs follow Logic's
-tempo, time signature and transport. It is part of the iOS app (`ios/`): the Mac app
-`ios/MacApp/` installs it, and the plug-in itself is in `ios/AUExtension/`. In Logic:
+tempo, time signature and transport. It sends to your device's USB MIDI port itself and finds the
+device by name ("auto"); the port can also be picked by hand. The steps are behind the plug-in's **?**.
+
+**Logic Pro for Mac**
 
 1. Open the op1 lfo hero Mac app once, then quit and reopen Logic.
 2. On a **software instrument** track, put **Utility → External Instrument** in the instrument slot
-   and set its MIDI destination to your device.
+   and set its MIDI destination to **None** (set its audio input to hear the device in Logic).
 3. On the same channel strip, add **MIDI FX → Audio Units → andrew ralon → op1 lfo hero**.
 4. Press play.
 
-Developer notes are in `CLAUDE.md` ("Audio Unit plug-in").
+**Logic Pro for iPad**
+
+1. Add a **MIDI** track and tap the **Plug-ins** button in the bar at the bottom.
+2. Replace the instrument with **Utility → External Instrument**, and set its MIDI destination to **None**.
+3. Tap **Add MIDI FX** and choose **op1 lfo hero** under **Audio Units**.
+4. Press play.
+
+The External Instrument must stay on the track even though it sends nothing: without an instrument,
+Logic does not run the plug-in. Developer notes are in `CLAUDE.md` ("Audio Unit plug-in").
+
+![the plug-in in Logic Pro](images/logic-plugin.png)
 
 ---
 
-## Running the App
+## Running the App (Python, original)
+
+![the Python app](images/ss-1.png)
 
 **Requirements:**
 - Teenage Engineering OP-1 Field

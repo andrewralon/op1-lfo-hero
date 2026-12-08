@@ -1,4 +1,4 @@
-import AudioToolbox
+import Foundation
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -12,19 +12,107 @@ import AppKit
 
 // MARK: - Source
 
-/// Where the panel reads and writes: the Audio Unit in a host, or a stand-alone engine in the
-/// Mac app's preview. Called on the main thread only.
+/// A control's gesture, so a host can record it as automation: a drag is `touch` … `value`s … `release`, and a
+/// menu pick or a step is all three at once. The same in every host (each plug-in turns it into its own API's).
+enum LfoGesture { case touch, value, release }
+
+/// Where the panel reads and writes: the Audio Unit (Logic), the VST3 (Ableton Live), or a stand-alone engine in
+/// the Mac app's preview. Everything the panel shows is drawn here from these, so the plug-ins look and behave the
+/// same; a source only answers questions. Called on the main thread only.
 protocol LfoPanelSource: AnyObject {
     func value(_ address: UInt64) -> Float
-    /// `event` brackets a drag with `.touch` … `.release`, so a host can record it as automation.
-    func set(_ address: UInt64, _ value: Float, _ event: AUParameterAutomationEventType)
+    func set(_ address: UInt64, _ value: Float, _ gesture: LfoGesture)
     func snapshot() -> LfoDisplaySnapshot
-    /// The footer: why nothing is moving (if it is not), then the host's tempo and MIDI out.
-    var panelStatus: LfoPanelStatus { get }
+    /// False when the host gives no transport (it never "plays": only free-run moves the LFOs).
+    var hostHasTransport: Bool { get }
+    /// Whether the plug-in sends to the device's MIDI port itself (then the footer has a port menu), or its host
+    /// routes the MIDI (neither plug-in today: see `LfoMidiOut.sendsDirectly`).
+    var sendsMidiDirectly: Bool { get }
+    /// The MIDI port chosen in the panel: "" = each device's own port, found by its name ("auto").
+    var midiPortChoice: String { get set }
+    /// Every MIDI port there is right now (the panel asks at most once a second).
+    func midiPortNames() -> [String]
+    /// What is wrong with where the MIDI goes, for the footer; nil when nothing is.
+    var midiProblem: String? { get }
+    /// Applies factory preset `index` (`LfoFactoryPresets`).
+    func applyPreset(_ index: Int)
+    /// The steps the panel's "?" shows: how to set the plug-in up in its host.
+    var setupGuide: LfoSetupGuide { get }
 }
 
-struct LfoPanelStatus {
-    /// Shown first and brighter, e.g. "stopped: press play in your host". nil while running.
+extension LfoPanelSource {
+    /// Every value of the preset, as edits the host hears about (a host may also have its own preset menu).
+    func applyPreset(_ index: Int) {
+        for (address, value) in LfoFactoryPresets.values(index).sorted(by: { $0.key < $1.key }) {
+            set(address, value, .value)
+        }
+    }
+
+    var setupGuide: LfoSetupGuide { .logic }
+
+    /// The footer's status: why nothing is moving (if it is not), and anything wrong with the MIDI out.
+    var panelStatus: LfoPanelStatus {
+        var alert: String?
+        // No "stopped": the tempo readout already turns grey. Only a host with no transport gets a hint, since its LFOs
+        // never move until "when stopped" free-runs them.
+        if !hostHasTransport && !snapshot().running {
+            alert = "no transport: set when stopped to free-run"
+        }
+        return LfoPanelStatus(alert: alert, detail: midiProblem ?? "")
+    }
+}
+
+/// One of the panel's menus that the model builds (device, midi port): drawn like the panel's own menus.
+struct LfoPanelMenu: Equatable {
+    var options: [String]
+    var selection: Int
+    /// The field's width in characters. A longer option is cut in the field and whole in the menu.
+    var width: Int
+}
+
+/// How to set the plug-in up in a host: the panel's "?" overlay, and (Logic) the Mac app's setup window.
+/// Markdown: the bold is what to look for on screen. No full stops: each step is a short instruction.
+struct LfoSetupGuide {
+    let host: String
+    let steps: [String]
+    /// Under the steps: the one thing people miss.
+    let note: String
+
+    // Checked against Logic Pro 13 on 2026-11-27: Apple's guide ("Use MIDI plug-ins", "External Instrument") for the
+    // slot names and menu paths, and a real session for the rest (the restart, the Stereo submenu, Controls in the View
+    // menu). The traps: an external MIDI track has no MIDI FX slot, and the white box at the top of a strip is the
+    // patch Setting menu, not the instrument slot. The instrument is needed even though it sends nothing: with the
+    // slot empty, Logic does not run the plug-in at all (measured 2026-12-04).
+    static let logic = LfoSetupGuide(host: "logic pro", steps: [
+        "connect your device via **usb-c**: op-1 field, tx-6 or tp-7",
+        "first time: **quit and reopen logic pro** to load the plug-in",
+        "create a **software instrument** track",
+        "show its channel strip: press **i** for the inspector or **x** for the mixer",
+        "click the **instrument** slot and choose **utility → external instrument → stereo**",
+        "in the external instrument window, set **midi destination** to **none**: the plug-in sends to your device itself (set **audio input** to hear the device in logic)",
+        "on the channel strip, click the **midi fx** slot and choose **audio units → andrew\u{00A0}ralon → op1\u{00A0}lfo\u{00A0}hero**",   // names never split
+        "the plug-in finds your device: **device** and **midi port** read **auto (op1)** (or tx6, tp7)",
+        "edit lfos in the plug-in and press **play** to send to your device",
+    ], note: "the **external instrument** must stay on the track even though it sends nothing: without an instrument, logic does not run the plug-in")
+}
+
+extension LfoSetupGuide {
+    // Logic Pro for iPad, from Apple's guide ("Add, replace, reorder and remove plug-ins", "Intro to the Plug-ins
+    // area", "External Instrument") and checked on the iPad, 2026-12-04. As on the Mac, the plug-in sends to the
+    // device itself, so the External Instrument's MIDI destination is none; the taps differ.
+    static let logicIPad = LfoSetupGuide(host: "logic pro for ipad", steps: [
+        "connect your device via **usb-c**: op-1 field, tx-6 or tp-7",
+        "add a **midi** track (a software instrument track), then tap the **plug-ins** button in the middle of the bar at the bottom",
+        "touch and hold the instrument's name, tap **replace**, then choose **utility → external instrument** (no instrument yet: tap **add instrument**)",
+        "tap **external instrument** to open it, and set **midi destination** to **none**: the plug-in sends to your device itself",
+        "tap **add midi fx** and choose **op1\u{00A0}lfo\u{00A0}hero** under **audio units**",   // the name never splits
+        "tap **op1\u{00A0}lfo\u{00A0}hero** to open it: **device** and **midi port** read **auto (op1)** (or tx6, tp7)",
+        "press **play** to send to your device (or set **when stopped** to **free-run**)",
+    ], note: "the **external instrument** must stay on the track even though it sends nothing: without an instrument, logic does not run the plug-in")
+}
+
+struct LfoPanelStatus: Equatable {
+    /// Shown first and brighter (a host with no transport). nil otherwise.
     var alert: String?
     var detail: String
 
@@ -41,6 +129,12 @@ final class LfoPanelModel: ObservableObject {
     weak var source: LfoPanelSource? { didSet { refresh() } }
     @Published private(set) var values: [Float]
     @Published var selected = 0
+    /// The setup steps over the panel ("?").
+    @Published var showSetup = false
+    /// The MIDI ports, read from the source at most once a second, and the chosen one.
+    @Published private(set) var ports: [String] = []
+    @Published private(set) var portChoice = ""
+    private var portsRead = Date.distantPast
     /// Redraws the live parts (waveform, tempo, status) 30 times a second.
     let ticker = PanelTicker()
     private var timer: Timer?
@@ -75,6 +169,14 @@ final class LfoPanelModel: ObservableObject {
         var next = values
         for a in next.indices { next[a] = source.value(UInt64(a)) }
         if next != values { values = next }
+        guard source.sendsMidiDirectly else { return }
+        if Date().timeIntervalSince(portsRead) >= 1 {
+            portsRead = Date()
+            let names = source.midiPortNames()
+            if names != ports { ports = names }
+        }
+        let chosen = source.midiPortChoice
+        if chosen != portChoice { portChoice = chosen }
     }
 
     // MARK: Reading
@@ -82,7 +184,55 @@ final class LfoPanelModel: ObservableObject {
     func index(_ address: UInt64) -> Int { Int(values[Int(address)].rounded()) }
     func flag(_ address: UInt64) -> Bool { values[Int(address)] >= 0.5 }
 
-    var device: Int { min(max(index(LfoParamAddress.device), 0), LfoParamTable.devices.count - 1) }
+    /// The device in use: the device menu's choice, or under "auto" the connected one. Its LFOs are the ones shown.
+    var device: Int { min(max(index(LfoParamAddress.activeDevice), 0), LfoParamAddress.deviceCount - 1) }
+    /// Bit d: device d is connected (its MIDI port is there).
+    var foundDevices: UInt32 { UInt32(max(0, values[Int(LfoParamAddress.foundDevices)])) }
+    var deviceIsAuto: Bool { index(LfoParamAddress.device) == LfoParamAddress.autoChoice }
+
+    /// "auto (tp7)" once a device is seen (the one auto drives, or would drive), else "auto".
+    private var autoLabel: String {
+        let found = foundDevices
+        guard found != 0 else { return "auto" }
+        let d = deviceIsAuto ? device
+            : LfoParamAddress.resolveDevice(choice: LfoParamAddress.autoChoice, found: found, current: device)
+        return "auto (\(LfoParamNames.devices[d]))"
+    }
+
+    /// The header's device menu: "auto" first, then the devices. The parameter keeps "auto" last
+    /// (`LfoParamAddress.autoChoice`), so each device's value keeps its meaning.
+    var deviceMenu: LfoPanelMenu {
+        let choice = index(LfoParamAddress.device)
+        return LfoPanelMenu(options: [autoLabel] + LfoParamNames.devices,
+                            selection: choice == LfoParamAddress.autoChoice ? 0 : choice + 1, width: 10)
+    }
+
+    func chooseDevice(_ menuIndex: Int) {
+        choose(LfoParamAddress.device, menuIndex == 0 ? LfoParamAddress.autoChoice : menuIndex - 1)
+    }
+
+    /// The footer's port menu: "auto" (each device's own port, by name), then every port. A chosen port that is
+    /// not there right now stays listed, so the menu still says what was chosen.
+    var portMenu: LfoPanelMenu {
+        let found = foundDevices & (UInt32(1) << UInt32(device)) != 0
+        var options = [found && portChoice.isEmpty ? "auto (\(LfoParamNames.devices[device]))" : "auto"] + ports
+        var selection = 0
+        if !portChoice.isEmpty {
+            if let i = ports.firstIndex(of: portChoice) { selection = i + 1 }
+            else { options.append(portChoice); selection = options.count - 1 }
+        }
+        return LfoPanelMenu(options: options, selection: selection, width: 16)
+    }
+
+    func choosePort(_ menuIndex: Int) {
+        let menu = portMenu
+        guard menu.options.indices.contains(menuIndex) else { return }
+        let name = menuIndex == 0 ? "" : menu.options[menuIndex]
+        source?.midiPortChoice = name
+        portChoice = name
+    }
+
+    func applyPreset(_ index: Int) { source?.applyPreset(index) }
 
     /// The lfo clock parameter (`LfoClockSettings.Choice`): project, fixed or multiplier.
     static let project = LfoClockSettings.Choice.project.rawValue
@@ -103,12 +253,15 @@ final class LfoPanelModel: ObservableObject {
     var profile: DeviceProfile { LfoParamTable.devices[device] }
 
     func slot(_ s: Int) -> LfoSlotSummary {
-        let a = { LfoParamAddress.slot(s, $0) }
+        let a = { LfoParamAddress.slot(s, $0, device: self.device) }   // the selected device's own LFOs
         let waves = LfoWave.allCases
+        let param = index(a(F.param))
+        // A master-only parameter drives the master whatever the track says (`LfoOutput.compile`): show that.
+        let masterOnly = LfoParamTable.params[device].indices.contains(param) && LfoParamTable.params[device][param].isMasterOnly
         return LfoSlotSummary(
             on: flag(a(F.on)),
-            track: index(a(F.track)),
-            param: index(a(F.param(forDevice: device))),
+            track: masterOnly ? 0 : index(a(F.track)),
+            param: param,
             wave: waves[min(max(index(a(F.wave)), 0), waves.count - 1)],
             rateIndex: min(max(index(a(F.rate)) + 1, 1), 25),
             center: index(a(F.center)),
@@ -124,10 +277,9 @@ final class LfoPanelModel: ObservableObject {
 
     // MARK: Writing
 
-    func set(_ address: UInt64, _ value: Float,
-             _ event: AUParameterAutomationEventType = .value) {
+    func set(_ address: UInt64, _ value: Float, _ gesture: LfoGesture = .value) {
         values[Int(address)] = value
-        source?.set(address, value, event)
+        source?.set(address, value, gesture)
     }
 
     /// A discrete choice (menu, button): one touch-value-release, so Touch mode records it.
@@ -137,7 +289,29 @@ final class LfoPanelModel: ObservableObject {
         set(address, Float(value), .release)
     }
 
-    func slotAddress(_ field: UInt64) -> UInt64 { LfoParamAddress.slot(selected, field) }
+    func slotAddress(_ field: UInt64) -> UInt64 { LfoParamAddress.slot(selected, field, device: device) }
+    /// A slot's address in the selected device's own LFOs.
+    func address(slot: Int, _ field: UInt64) -> UInt64 { LfoParamAddress.slot(slot, field, device: device) }
+
+    /// Whether the slot's parameter exists on track `t` (0 = master): a master-only one only on the master, a
+    /// track-only one on no master, the TP-7's inputs on 1-3. As the app's track buttons.
+    func trackEnabled(_ t: Int, for s: LfoSlotSummary) -> Bool {
+        let list = LfoParamTable.params[device]
+        return list.indices.contains(s.param) ? list[s.param].isAvailable(onTrack: t) : true
+    }
+
+    /// Picks a parameter for the selected slot, and moves the slot to a track it exists on if it is not on one.
+    func chooseParam(_ index: Int) {
+        let before = slot(selected)
+        choose(slotAddress(F.param), index)
+        let list = LfoParamTable.params[device]
+        guard list.indices.contains(index), !list[index].isAvailable(onTrack: before.track) else { return }
+        let spec = list[index]
+        let order = spec.isMasterOnly ? [0] : Array(1...max(1, profile.trackCount)) + [0]
+        if let t = order.first(where: { spec.isAvailable(onTrack: $0) }) {
+            choose(slotAddress(F.track), t)
+        }
+    }
 }
 
 /// One slot's settings, decoded from its parameters.
@@ -189,21 +363,39 @@ struct PanelMetrics {
     var w: CGFloat { size.width }
     var h: CGFloat { size.height }
 
-    // Tier 1: zones.
-    var pad: CGFloat { w * 0.014 }
-    var gap: CGFloat { w * 0.009 }
-    var headerH: CGFloat { h * 0.075 }
-    var waveH: CGFloat { h * 0.30 }
-    var footerH: CGFloat { h * 0.06 }
-    var listW: CGFloat { w * 0.43 }
+    /// The short, wide layout: the waveform beside the slots instead of above them. For an area much wider than
+    /// 780×460, such as Logic Pro for iPad's plug-in area at its default height (about 1194×270), where the stacked
+    /// layout's text would shrink to a few points and still not fit.
+    let wide: Bool
 
-    /// The panel's height scaled as if it kept the 780×460 proportions: the tighter of its two
-    /// dimensions decides. Text and controls scale with this, never with `h` alone, so a window
-    /// taller than those proportions cannot grow the text past the columns, which scale with `w`.
-    var u: CGFloat {
+    /// The scale of text and controls: the panel's height, as if it kept the 780×460 proportions. Stacked, the
+    /// tighter of the two dimensions decides, so a window taller than those proportions cannot grow the text past
+    /// the columns. Wide, the height decides, as far as the width leaves room for the waveform.
+    let u: CGFloat
+
+    init(size: CGSize) {
+        self.size = size
         let design = LfoPanelView.preferredSize
-        return min(w / design.width, h / design.height) * design.height
+        let stacked = min(size.width / design.width, size.height / design.height) * design.height
+        let beside = min(size.height * 1.38, size.width * 0.42)
+        wide = beside > stacked * 1.15
+        u = wide ? beside : stacked
     }
+
+    /// The 780×460 width at this scale: padding, gaps and inner spacing scale with it, so a panel wider than those
+    /// proportions keeps the design's vertical proportions too (and fits its height). Wide, the list and the editor
+    /// take their widths from it as well, and the waveform takes what is left.
+    private var cw: CGFloat { u * LfoPanelView.preferredSize.width / LfoPanelView.preferredSize.height }
+
+    // Tier 1: zones.
+    var pad: CGFloat { cw * 0.014 }
+    var gap: CGFloat { cw * 0.009 }
+    var headerH: CGFloat { wide ? fieldH : h * 0.075 }
+    var waveH: CGFloat { h * 0.30 }
+    var footerH: CGFloat { wide ? fieldH : h * 0.06 }
+    var listW: CGFloat { (wide ? cw : w) * 0.43 }
+    /// The slot editor's width in the wide layout (stacked, it takes the rest of the row).
+    var editorW: CGFloat { cw * 0.53 }
 
     // Tier 2: content.
     var title: CGFloat { u * 0.038 }
@@ -213,10 +405,10 @@ struct PanelMetrics {
     var dot: CGFloat { u * 0.022 }
     /// The height of every boxed control (menus, chips), and the side of a track button.
     var fieldH: CGFloat { font * 1.25 + innerPad * 2 }
-    var meaningW: CGFloat { w * 0.085 }
+    var meaningW: CGFloat { cw * 0.085 }
     /// A number box (fixed bpm, center, depth): three digits.
     var valueBoxW: CGFloat { font * 2.6 }
-    var innerPad: CGFloat { w * 0.006 }
+    var innerPad: CGFloat { cw * 0.006 }
     var waveStroke: CGFloat { u * 0.006 }
     var waveStrokeSelected: CGFloat { u * 0.01 }
     var waveInset: CGFloat { 0.08 }          // fraction of the waveform height kept clear
@@ -253,21 +445,34 @@ struct LfoPanelView: View {
             VStack(spacing: m.gap) {
                 PanelHeader(model: model)
                     .frame(height: m.headerH)
-                LiveWaveform(model: model)
-                    .frame(height: m.waveH)
-                HStack(alignment: .top, spacing: m.gap) {
-                    SlotList(model: model)
-                        .frame(width: m.listW)
-                    SlotEditor(model: model)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                if m.wide {
+                    HStack(alignment: .top, spacing: m.gap) {
+                        SlotList(model: model)
+                            .frame(width: m.listW)
+                        SlotEditor(model: model)
+                            .frame(width: m.editorW, alignment: .topLeading)
+                        LiveWaveform(model: model)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                } else {
+                    LiveWaveform(model: model)
+                        .frame(height: m.waveH)
+                    HStack(alignment: .top, spacing: m.gap) {
+                        SlotList(model: model)
+                            .frame(width: m.listW)
+                        SlotEditor(model: model)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
                 PanelFooter(model: model)
                     .frame(height: m.footerH)
             }
             .padding(m.pad)
             .frame(width: geo.size.width, height: geo.size.height)
             .background(C.bg)
+            .overlay { if model.showSetup { SetupOverlay(model: model) } }
             .foregroundStyle(C.text)
             .environment(\.panelMetrics, m)
         }
@@ -285,22 +490,85 @@ private struct PanelHeader: View {
 
     var body: some View {
         // No title: the host names the plug-in on its own window (Logic: at the bottom).
-        // Three anchors: device at the left, the lfo clock centred, the tempo at the right.
-        ZStack {
-            HStack {
-                Labeled("device") {
-                    MenuField(options: LfoParamNames.devices, selection: model.index(LfoParamAddress.device)) {
-                        model.choose(LfoParamAddress.device, $0)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            LfoClockGroup(model: model)
-            HStack {
-                Spacer(minLength: 0)
-                LiveBpm(model: model)
-            }
+        // Left to right: device and presets, the lfo clock between two equal spacers (centred while it fits, and
+        // pushed aside rather than overlapping when "fixed" widens it), the tempo at the right. When that is too wide
+        // (the clock on "fixed", whose own fields already say the tempo), the tempo readout gives way.
+        ViewThatFits(in: .horizontal) {
+            row(readout: true)
+            row(readout: false)
         }
+    }
+
+    private func row(readout: Bool) -> some View {
+        HStack(spacing: m.gap) {
+            Labeled("device") {
+                let menu = model.deviceMenu
+                MenuField(options: menu.options, selection: menu.selection, width: menu.width) { model.chooseDevice($0) }
+            }
+            MenuField(options: LfoFactoryPresets.all.map(\.name), selection: -1, title: "presets") {
+                model.applyPreset($0)
+            }
+            Spacer(minLength: m.gap)
+            LfoClockGroup(model: model)
+            Spacer(minLength: m.gap)
+            if readout { LiveBpm(model: model) }
+        }
+    }
+}
+
+/// "?": the setup steps.
+private struct SetupButton: View {
+    @ObservedObject var model: LfoPanelModel
+    @Environment(\.panelMetrics) private var m
+
+    var body: some View {
+        Button { model.showSetup.toggle() } label: {
+            Text("?")
+                .font(.system(size: m.font, weight: .bold, design: .monospaced))
+                .foregroundStyle(C.text)
+                .frame(width: m.fieldH, height: m.fieldH)
+                .background(C.bg3)
+                .clipShape(RoundedRectangle(cornerRadius: m.corner))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ImmediateButtonStyle())
+        .help("how to set up the plug-in")
+        .accessibilityLabel("setup help")
+    }
+}
+
+/// The setup steps over the whole panel; a click (tap) anywhere closes it (nothing in it is interactive).
+private struct SetupOverlay: View {
+    @ObservedObject var model: LfoPanelModel
+    @Environment(\.panelMetrics) private var m
+
+    var body: some View {
+        let guide = model.source?.setupGuide ?? .logic
+        VStack(alignment: .leading, spacing: m.gap * 0.9) {
+            HStack {
+                Text("in \(guide.host):").font(.system(size: m.title, weight: .semibold))
+                Spacer()
+                Text("\(GestureWord.tap) anywhere to close").font(.system(size: m.small)).foregroundStyle(labelColor)
+            }
+            ForEach(Array(guide.steps.enumerated()), id: \.offset) { i, step in
+                // The number hangs in its own column so wrapped lines line up with the text.
+                HStack(alignment: .firstTextBaseline, spacing: m.gap * 0.6) {
+                    Text("\(i + 1).").monospacedDigit().foregroundStyle(labelColor)
+                        .frame(width: m.font * 1.4, alignment: .trailing)
+                    Text(LocalizedStringKey(step)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text(LocalizedStringKey(guide.note))
+                .foregroundStyle(C.yellow)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, m.gap * 0.5)
+        }
+        .font(.system(size: m.font * 0.92))
+        .padding(m.pad * 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(C.bg.opacity(0.97))
+        .contentShape(Rectangle())
+        .onTapGesture { model.showSetup = false }
     }
 }
 
@@ -345,7 +613,7 @@ private struct LfoClockGroup: View {
 
 /// The LFO clock's tempo and time signature, as it is set: the project's own (as Logic shows
 /// them), the fixed ones, or the host's tempo × the ratio with the host's time signature.
-/// "120 bpm · 4/4", "86.67 bpm · 6/8".
+/// "120 bpm·4/4", "86.67 bpm·6/8".
 private struct LiveBpm: View {
     @ObservedObject var model: LfoPanelModel
     @Environment(\.panelMetrics) private var m
@@ -368,7 +636,7 @@ private struct LiveBpm: View {
                     (bpm, meter) = (snap.lfoBpm, snap.meter)
                 }
                 let tempo = bpm > 0 ? "\(Self.format(bpm)) bpm" : "— bpm"
-                return meter.isEmpty ? tempo : "\(tempo) · \(meter)"
+                return meter.isEmpty ? tempo : "\(tempo)·\(meter)"
             }()
             Text(text)
                 .font(.system(size: m.font, design: .monospaced))
@@ -393,17 +661,22 @@ private struct LiveWaveform: View {
     @ObservedObject var model: LfoPanelModel
     @Environment(\.panelMetrics) private var m
 
-    /// A curve's number on a patch of background, so the line it sits on does not hide it.
-    /// `p` is its bottom-left corner; with no room above, it drops `clearance` below instead.
-    private func tag(_ ctx: inout GraphicsContext, _ text: Text, at point: CGPoint, clearance: CGFloat) {
-        let t = ctx.resolve(text)
-        let sz = t.measure(in: CGSize(width: 1_000, height: 1_000))
-        var p = point
-        if p.y - sz.height < 0 { p.y += clearance + sz.height }
-        let box = CGRect(x: p.x, y: p.y - sz.height, width: sz.width, height: sz.height)
-            .insetBy(dx: -m.innerPad * 0.6, dy: 0)
-        ctx.fill(Path(roundedRect: box, cornerRadius: m.corner), with: .color(C.bg2.opacity(0.85)))
-        ctx.draw(t, in: CGRect(origin: CGPoint(x: p.x, y: p.y - sz.height), size: sz))
+    /// Numbers on patches of background, so the lines they sit on do not hide them: each centred on its `y`, in a
+    /// column starting at `x`, pushed apart so no number covers another and kept inside the canvas.
+    private func column(_ ctx: inout GraphicsContext, _ tags: [(text: Text, y: CGFloat)], x: CGFloat, size: CGSize) {
+        let resolved = tags.map { (y: $0.y, text: ctx.resolve($0.text)) }.sorted { $0.y < $1.y }
+        guard let lineH = resolved.first?.text.measure(in: size).height else { return }
+        var ys = resolved.map { max($0.y, lineH / 2) }
+        for k in ys.indices.dropFirst() { ys[k] = max(ys[k], ys[k - 1] + lineH) }
+        let overflow = (ys.last ?? 0) + lineH / 2 - size.height
+        if overflow > 0 { ys = ys.map { $0 - overflow } }
+        for (k, t) in resolved.enumerated() {
+            let sz = t.text.measure(in: size)
+            let origin = CGPoint(x: x, y: ys[k] - sz.height / 2)
+            let box = CGRect(origin: origin, size: sz).insetBy(dx: -m.innerPad * 0.6, dy: 0)
+            ctx.fill(Path(roundedRect: box, cornerRadius: m.corner), with: .color(C.bg2.opacity(0.85)))
+            ctx.draw(t.text, in: CGRect(origin: origin, size: sz))
+        }
     }
 
     private func label(_ i: Int, _ s: LfoSlotSummary) -> Text {
@@ -443,24 +716,43 @@ private struct LiveWaveform: View {
                 let start = snap.running ? (snap.lfoBeat / window).rounded(.down) * window : 0
                 // The selected slot last, so it is on top.
                 let order = (0..<slots.count).filter { $0 != selected } + [selected]
+                var curves: [(slots: [Int], pts: [CGPoint])] = []
                 for i in order where slots[i].on {
                     let s = slots[i]
                     let pts = lfoCurvePoints(
                         wave: s.wave, cycleBeats: s.cycleBeats(lfoBpm: snap.lfoBpm), inverted: s.inverted,
                         size: size, startBeat: start, windowBeats: window,
                         map: { v in Double(y((Double(s.center) + v * Double(s.depth)) / 99)) / Double(size.height) })
-                    var path = Path()
-                    path.addLines(pts)
-                    let width = i == selected ? m.waveStrokeSelected : m.waveStroke
-                    // One-shots are dashed: they run once when triggered, not continuously.
-                    let dash: [CGFloat] = s.loop ? [] : [width * 3, width * 2]
-                    ctx.stroke(path, with: .color(trackColor(s.track)),
-                               style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: dash))
-                    // Stopped: number each curve at its start (running, the numbers go by the dots).
-                    if !snap.running, let first = pts.first {
-                        tag(&ctx, label(i, s), at: CGPoint(x: m.innerPad, y: first.y - m.innerPad), clearance: m.innerPad * 2)
+                    // LFOs on the very same curve share one line, striped in their colours as in the app, so none is
+                    // hidden under another. Loop and one-shot are kept apart: one is dashed, the other not.
+                    if let k = curves.firstIndex(where: { $0.pts == pts && slots[$0.slots[0]].loop == s.loop }) {
+                        curves[k].slots.append(i)
+                    } else {
+                        curves.append(([i], pts))
                     }
                 }
+                // A line with the selected slot on it last, so it is on top.
+                curves.sort { !$0.slots.contains(selected) && $1.slots.contains(selected) }
+                var starts: [(text: Text, y: CGFloat)] = []
+                for curve in curves {
+                    let members = curve.slots.sorted()
+                    // The selected LFO is thicker: on a shared line, only its own colour's segments.
+                    let mine = members.firstIndex(of: selected)
+                    let width = mine != nil && members.count == 1 ? m.waveStrokeSelected : m.waveStroke
+                    // One-shots are dashed: they run once when triggered, not continuously.
+                    let dash: [CGFloat] = slots[members[0]].loop ? [] : [width * 3, width * 2]
+                    strokeStriped(&ctx, points: curve.pts, colors: members.map { trackColor(slots[$0].track) },
+                                  style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: dash),
+                                  emphasis: mine.map { ($0, m.waveStrokeSelected) })
+                    // Stopped: number each line at its start, every LFO on it (running, the numbers go by the dots).
+                    if !snap.running, let first = curve.pts.first {
+                        let text = members.dropFirst().reduce(label(members[0], slots[members[0]])) {
+                            $0 + Text(" ") + label($1, slots[$1])
+                        }
+                        starts.append((text, first.y))
+                    }
+                }
+                column(&ctx, starts, x: m.innerPad * 1.5, size: size)
 
                 guard snap.running else { return }
                 let x = size.width * CGFloat((snap.lfoBeat - start) / window)
@@ -477,20 +769,7 @@ private struct LiveWaveform: View {
                 }
                 // Several LFOs often share a track (and so a colour): number them beside their dots,
                 // in a column pushed apart so no number covers another.
-                let resolved = tags.map { (y: $0.y, text: ctx.resolve(label($0.i, slots[$0.i]))) }
-                    .sorted { $0.y < $1.y }
-                guard let lineH = resolved.first?.text.measure(in: size).height else { return }
-                var ys = resolved.map { $0.y }
-                for k in ys.indices.dropFirst() { ys[k] = max(ys[k], ys[k - 1] + lineH) }
-                let overflow = (ys.last ?? 0) + lineH / 2 - size.height
-                if overflow > 0 { ys = ys.map { $0 - overflow } }
-                for (k, t) in resolved.enumerated() {
-                    let sz = t.text.measure(in: size)
-                    let origin = CGPoint(x: x + r * 1.8, y: ys[k] - sz.height / 2)
-                    let box = CGRect(origin: origin, size: sz).insetBy(dx: -m.innerPad * 0.6, dy: 0)
-                    ctx.fill(Path(roundedRect: box, cornerRadius: m.corner), with: .color(C.bg2.opacity(0.85)))
-                    ctx.draw(t.text, in: CGRect(origin: origin, size: sz))
-                }
+                column(&ctx, tags.map { (label($0.i, slots[$0.i]), $0.y) }, x: x + r * 1.8, size: size)
             }
         }
         .background(C.bg2)
@@ -525,7 +804,7 @@ private struct SlotRow: View {
         HStack(spacing: m.gap) {
             // The dot is the on/off switch, in the track's colour.
             Button {
-                model.choose(LfoParamAddress.slot(index, LfoPanelModel.F.on), s.on ? 0 : 1)
+                model.choose(model.address(slot: index, LfoPanelModel.F.on), s.on ? 0 : 1)
             } label: {
                 Circle()
                     .strokeBorder(trackColor(s.track), lineWidth: 1)
@@ -588,7 +867,8 @@ private struct SlotEditor: View {
                     HStack(spacing: m.gap * 0.5) {
                         ForEach(0...model.profile.trackCount, id: \.self) { t in
                             // As in the app: click the track again to invert, once more to undo.
-                            TrackButton(track: t, selected: s.track == t, inverted: s.track == t && s.inverted) {
+                            TrackButton(track: t, selected: s.track == t, inverted: s.track == t && s.inverted,
+                                        enabled: model.trackEnabled(t, for: s)) {
                                 if s.track == t {
                                     model.choose(model.slotAddress(F.invert), s.inverted ? 0 : 1)
                                 } else {
@@ -603,7 +883,7 @@ private struct SlotEditor: View {
                 GridRow {
                     label("param")
                     MenuField(options: LfoParamNames.params(device: model.device), selection: s.param) {
-                        model.choose(model.slotAddress(F.param(forDevice: model.device)), $0)
+                        model.chooseParam($0)
                     }
                     label("wave")
                     MenuField(options: LfoParamNames.waves, selection: LfoWave.allCases.firstIndex(of: s.wave) ?? 0) {
@@ -681,6 +961,12 @@ private struct PanelFooter: View {
                     model.choose(LfoParamAddress.onStop, $0)
                 }
             }
+            if model.source?.sendsMidiDirectly == true {
+                Labeled("midi port") {
+                    let menu = model.portMenu
+                    MenuField(options: menu.options, selection: menu.selection, width: menu.width) { model.choosePort($0) }
+                }
+            }
             Spacer(minLength: m.gap)
             Ticked(ticker: model.ticker) {
                 // The alert used to sit on the waveform, where the curves hid it.
@@ -692,6 +978,7 @@ private struct PanelFooter: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
+            SetupButton(model: model)
         }
     }
 }
@@ -725,8 +1012,17 @@ private struct Labeled<Content: View>: View {
 private struct MenuField: View {
     let options: [String]
     let selection: Int
+    /// A fixed width in characters, for a menu whose options are not known up front.
+    var width: Int? = nil
+    /// Shown in the field instead of the selection, for a menu of actions (presets): no choice is current.
+    var title: String? = nil
     let onPick: (Int) -> Void
-    private var template: String? { options.max { $0.count < $1.count } }
+    private var template: String? {
+        if let width { return String(repeating: "0", count: width) }
+        if let title { return title }
+        return options.max { $0.count < $1.count }
+    }
+    private var shown: String { title ?? (options.indices.contains(selection) ? options[selection] : "—") }
     @Environment(\.panelMetrics) private var m
 
     var body: some View {
@@ -740,10 +1036,20 @@ private struct MenuField: View {
             }
         } label: {
             HStack(spacing: m.gap * 0.6) {
-                ZStack(alignment: .leading) {
-                    if let template { Text(template).lineLimit(1).hidden() }
-                    Text(options.indices.contains(selection) ? options[selection] : "—")
-                        .lineLimit(1)
+                if width != nil, let template {
+                    // A fixed-width field: the template alone sets the width, and a longer name is cut
+                    // in the middle, so "…DAW Control" and "…MIDI" stay apart.
+                    Text(template).lineLimit(1).hidden().overlay(alignment: .leading) {
+                        Text(shown)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } else {
+                    ZStack(alignment: .leading) {
+                        if let template { Text(template).lineLimit(1).hidden() }
+                        Text(shown)
+                            .lineLimit(1)
+                    }
                 }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: m.small * 0.7))
@@ -795,6 +1101,8 @@ private struct TrackButton: View {
     let track: Int
     let selected: Bool
     let inverted: Bool
+    /// False when the slot's parameter does not exist on this track: dimmed and inert, as in the app.
+    var enabled: Bool = true
     let action: () -> Void
     @Environment(\.panelMetrics) private var m
 
@@ -810,6 +1118,8 @@ private struct TrackButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(ImmediateButtonStyle())
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.3)
         .accessibilityLabel(track == 0 ? "master" : "track \(track)")
         .accessibilityValue(selected ? (inverted ? "inverted" : "on") : "off")
     }
@@ -1161,6 +1471,9 @@ private struct ValueControl: View {
         // Physical up (away) raises the value, whatever natural scrolling says.
         if e.isDirectionInvertedFromDevice { d = -d }
         guard d != 0 else { return }
+        // Copies for the closures, declared before either uses them (Xcode 26's Swift rejects a later declaration of
+        // the same names in this scope: "closure captures 'model' before it is declared").
+        let model = self.model, a = self.a
         scroll.touch { model.set(a, value, .touch) }
         // A wheel notch is one step's travel, however fast the wheel turns.
         scroll.travel += e.hasPreciseScrollingDeltas ? d : (d > 0 ? spec.pointsPerStep : -spec.pointsPerStep)
@@ -1172,7 +1485,6 @@ private struct ValueControl: View {
             if editing { text = spec.text(v) }
             if v != value { model.set(a, v) }
         }
-        let model = self.model, a = self.a
         scroll.releaseLater { model.set(a, model.values[Int(a)].rounded(), .release) }
     }
     #endif
