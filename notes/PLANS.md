@@ -5,7 +5,7 @@ testing records what was *assumed* — not what the code does.
 
 | plan | status |
 |---|---|
-| op1 lfo hero as an Audio Unit (AUv3 MIDI effect), **release 1.2.0** | 🟡 **in progress**: 1.2.0 ships four things in one App Store record: the iOS app, the iOS plug-in, the Mac app (new: the full app) and the Mac plug-in (✅ passed in Logic 2026-12-01). See the tracker at the top of the plan |
+| op1 lfo hero as an Audio Unit (AUv3 MIDI effect), **release 1.2.0** | ✅ **released 2026-12-07** (both approved): 1.2.0 ships four things in one App Store record: the iOS app, the iOS plug-in, the Mac app (new: the full app) and the Mac plug-in (✅ passed in Logic 2026-12-01). See the tracker at the top of the plan |
 | op1 lfo hero in Ableton Live (VST3 / Max for Live) | 🟡 **experiment run 2026-12-02**: the Audio Unit cannot work in Live; a VST3 instrument's MIDI reaches a hardware port but **loses its channels** (result below); decision pending |
 | OP-1 tape level, master EQ, sustain, pitch bend | 🟢 **built** (2026-10-23) — unit-tested, all four measured on an OP-1 from a Mac; not yet driven from the app on the iPad (`HARDWARE_CHECKLIST.md`) |
 | TX-6 FX I / FX II transport buttons | 🟡 **deferred** — not built; open questions below |
@@ -38,7 +38,7 @@ purchase: one listing, one purchase), and **iOS and Mac always carry the same ve
 | **iOS / iPadOS build** | the app (shipped, 1.1.1 is live) | the iOS plug-in, embedded in the app: built, **untested on the iPad** (B) |
 | **macOS build** | the Mac app becomes **the full app** (A): today it is only the Logic setup page | the Mac plug-in, embedded in the Mac app: ✅ **done**, passed in Logic 2026-12-01 |
 
-**Next step:** B1 🙋 (the Logic Pro for iPad trial). The Ableton Live plug-in is **not** part of 1.2.0 (V7). Track A done (A7 hands-on 2026-12-02).
+**Released 2026-12-07.** Next: the Ableton Live plug-in (V7, L1-L5), which was not part of 1.2.0. Track A done (A7 hands-on 2026-12-02).
 
 | track | what | status |
 |---|---|---|
@@ -220,10 +220,10 @@ merged into `feature/auv3-plugin` by PR; `feature/auv3-plugin` goes to `main` (P
       the login keychain password on every save (fixed in Mac build 2: settings in the container);
       TestFlight offered the iPad build on the Mac (the tester groups' "iPhone and iPad apps on
       Apple silicon Macs" setting, separate from C4's), whose "?" crashed: not the Mac app.
-- [ ] C9 🙋 Submit both 1.2.0 versions; then PR #6 to `main` (publishes `docs/`), tag `v1.2.0`.
+- [x] C9 🙋 Submit both 1.2.0 versions; then PR #6 to `main` (publishes `docs/`), tag `v1.2.0`.
       Submitted 2026-12-06 (iOS build 2, Mac build 2; release: automatically after approval).
-      #8's description and the README are ready. After approval: squash-merge #8, merge #6, tag
-      `v1.2.0`, and update the repo's GitHub description.
+      Both approved and ready for distribution 2026-12-07; #8 squash-merged, #6 merged to `main`,
+      `v1.2.0` tagged, the repo's GitHub description updated.
 
 ## Goal
 
